@@ -2,9 +2,14 @@
 import * as THREE from 'three';
 import { h } from '../util.js';
 import { Avatar, HAIR_STYLES, SKIN_TONES, HAIR_COLORS, CLOTH_COLORS, randomAvatar } from '../scene/avatar.js';
+import { openPhotoCrop } from './photoCrop.js';
 
-export function openAvatarEditor(current, { onSave, onClose }) {
+/**
+ * photo: { url: string|null, upload(blob) → Promise<url>, remove() → Promise }
+ */
+export function openAvatarEditor(current, { onSave, onClose, photo }) {
   let draft = { ...current };
+  let photoUrl = photo ? photo.url : null;
   const canvas = h('canvas');
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
@@ -23,6 +28,7 @@ export function openAvatarEditor(current, { onSave, onClose }) {
   let av = new Avatar({ avatar: draft, name: '', status: 'available' });
   av.label.visible = false;
   av.root.rotation.y = Math.PI; // hadap kamera
+  if (photoUrl) av.setPhoto(photoUrl);
   scene.add(av.root);
 
   const rebuild = () => {
@@ -31,8 +37,38 @@ export function openAvatarEditor(current, { onSave, onClose }) {
   };
 
   const groups = h('div');
+  const fileInput = h('input', { type: 'file', accept: 'image/jpeg,image/png', style: { display: 'none' } });
+  fileInput.addEventListener('change', () => {
+    const f = fileInput.files && fileInput.files[0];
+    fileInput.value = '';
+    if (!f) return;
+    err.textContent = '';
+    try {
+      openPhotoCrop(f, {
+        onDone: async (blob) => {
+          try {
+            photoUrl = await photo.upload(blob);
+            av.setPhoto(photoUrl);
+            refresh();
+          } catch (e) { err.textContent = e.message; }
+        },
+      });
+    } catch (e) { err.textContent = e.message; }
+  });
   const refresh = () => {
     groups.innerHTML = '';
+    if (photo) {
+      groups.append(h('div', { class: 'opt-group photo-group' }, h('h4', {}, 'Foto wajah'),
+        h('div', { class: 'photo-row' },
+          photoUrl ? h('img', { class: 'photo-thumb', src: photoUrl, alt: 'Foto wajah' }) : h('div', { class: 'photo-thumb empty' }, '🙂'),
+          h('div', { class: 'photo-actions' },
+            h('button', { class: 'chip', onclick: () => fileInput.click() }, photoUrl ? '📷 Ganti foto' : '📷 Unggah foto'),
+            photoUrl ? h('button', { class: 'chip', onclick: async () => {
+              err.textContent = '';
+              try { await photo.remove(); photoUrl = null; av.setPhoto(null); refresh(); } catch (e) { err.textContent = e.message; }
+            } }, '🗑 Hapus foto') : null,
+            h('div', { class: 'note' }, 'JPG/PNG, dipotong persegi & dikompres di browser. Tersimpan di server untuk akunmu dan terlihat semua orang. Berlaku langsung.')))));
+    }
     const sw = (title, field, colors) => h('div', { class: 'opt-group' }, h('h4', {}, title),
       h('div', { class: 'swatches' }, ...colors.map((c) => h('button', {
         class: `swatch ${draft[field] === c ? 'active' : ''}`, style: { background: c }, title: c,
@@ -77,6 +113,7 @@ export function openAvatarEditor(current, { onSave, onClose }) {
   });
   const preview = h('div', { class: 'preview' }, canvas);
   const modal = h('div', { class: 'modal' },
+    fileInput,
     h('h2', {}, 'Kustom karakter'),
     h('p', { class: 'sub' }, 'Pilihanmu tersimpan di akun dan langsung terlihat oleh semua orang.'),
     h('div', { class: 'editor' }, preview, groups),

@@ -76,6 +76,15 @@ Semua ini masuk versi pertama, bukan menyusul:
     - **Game papan santai** untuk 2–4 orang — mis. ular tangga atau ludo, giliran jelas, state di server.
     - Lobby sederhana: masuk sudut game → buat/gabung sesi → main → keluar kembali ke ruang. Game tidak boleh mengganggu gerak/voice orang lain di luar sesinya.
 
+### Kendaraan, duduk, dan emote gerakan (tambahan Mada, 17 Des 2026 — masuk Tahap 2)
+
+- **Sepeda dan mobil kecil yang bisa dinaiki:** ada beberapa sepeda dan mobil kecil terparkir di area kantor (mis. dekat lounge/area terbuka). Dekat kendaraan tekan **E** (atau tombol Naik) untuk naik, E lagi untuk turun; kendaraan yang ditinggal tetap di tempat terakhirnya. Saat naik sepeda avatar mengayuh; saat naik mobil avatar duduk di dalamnya. Kendaraan bergerak lebih cepat dari lari, tetap menghormati tabrakan solid (tidak menembus meja/kaca/dinding/furnitur), tidak bisa masuk ruangan berpintu sempit/personal space meja orang lain, dan posisinya tersinkron ke semua klien lewat server (satu kendaraan satu pengemudi; kendaraan yang sedang dipakai tidak bisa diambil orang lain). Model space tetap berlaku berdasarkan posisi pengemudi.
+- **Duduk:** kursi dan sofa bisa diduduki — dekat kursi/sofa tekan **E** (atau tombol Duduk), avatar duduk dengan pose yang benar menghadap arah kursi; bergerak/tombol apa pun untuk berdiri lagi. Satu kursi satu orang.
+- **Backflip:** tekan **F**, avatar melakukan salto belakang sekali (animasi lompat berputar, mendarat di tempat yang sama), terlihat orang lain, tidak bisa di-spam saat animasi berjalan.
+- **Selebrasi:** emote selebrasi — avatar melompat kegirangan dengan tangan ke atas plus efek confetti/partikel kecil; masuk menu Emote dan shortcut bila memungkinkan.
+- **Emote gerakan (bukan cuma emoji):** menu Emote berisi gerakan badan sungguhan, minimal: jempol (tangan terangkat memberi jempol), tepuk tangan, hormat, dan selebrasi di atas — di samping wave (G) dan joget (Z) yang sudah ada. Semua animasi emote tersinkron dan terlihat orang lain.
+- **Avatar dari foto:** di panel Avatar, pengguna bisa mengunggah foto wajahnya; foto dipotong (crop persegi, bisa digeser/diperbesar di UI) lalu dipakai sebagai tekstur wajah avatarnya, terlihat oleh semua orang, tersimpan per akun di server (file di folder data, bukan di repo; batasi ukuran/tipe file, mis. maks 2 MB JPG/PNG, dan kompres di klien sebelum unggah). Pengguna bisa menghapus foto dan kembali ke wajah custom biasa. Foto hanya dipakai untuk avatar di aplikasi ini.
+
 ## Arsitektur & kualitas
 
 - Struktur repo rapi: `backend/` (Rust), `frontend/` (Vite+Three.js), `data/` (runtime, gitignored), README, `.env.example`, `start.bat`.
@@ -97,7 +106,7 @@ Semua ini masuk versi pertama, bukan menyusul:
 Kerjakan berurutan, tiap tahap selesai dan terverifikasi sebelum lanjut:
 
 1. **Tahap 1 — Fondasi ruang:** auth + kode undangan, scene 3D kantor, gerak (semua kontrol di atas), presence, model space + claim meja + chat tercakup, custom karakter, wave/joget/emote/status, panel minimize, minimap.
-2. **Tahap 2 — Suara, video, share, record, kunci:** WebRTC tercakup space, share screen per space, record dengan indikator REC, kunci ruangan + ketuk pintu.
+2. **Tahap 2 — Suara, video, share, record, kunci, kendaraan & ekspresi:** WebRTC tercakup space, share screen per space, record dengan indikator REC, kunci ruangan + ketuk pintu, plus tambahan Mada 17 Des 2026: sepeda & mobil kecil yang bisa dinaiki, duduk di kursi/sofa, backflip (F), selebrasi, emote gerakan (jempol, tepuk tangan, hormat), dan avatar dari foto (unggah + crop wajah). Tahap 1 sudah selesai dan disetujui Mada untuk lanjut (17 Des 2026); berhenti di akhir Tahap 2 dan tulis laporan seperti biasa, jangan lanjut Tahap 3 sebelum Mada bilang lanjut.
 3. **Tahap 3 — Game:** game party + game papan di sudut game.
 4. **Tahap 4 — Deploy laptop kantor:** TLS lokal + dokumentasi sertifikat, `start.bat`, README deploy lengkap, build rilis satu exe.
 

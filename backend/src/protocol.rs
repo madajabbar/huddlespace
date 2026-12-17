@@ -51,6 +51,47 @@ pub enum ClientMsg {
     AdminRelease {
         desk: String,
     },
+    // ---- Tahap 2 ----
+    /// Sinyal WebRTC (offer/answer/ICE) ke satu peer; diteruskan hanya bila terhubung.
+    Rtc {
+        to: PlayerId,
+        data: serde_json::Value,
+    },
+    /// Status mic/kamera (terlihat orang lain).
+    Media {
+        mic: bool,
+        cam: bool,
+    },
+    /// Mulai/berhenti berbagi layar. `stream` = id MediaStream layar.
+    Share {
+        on: bool,
+        #[serde(default)]
+        stream: Option<String>,
+    },
+    /// Mulai/berhenti merekam (hanya presenter).
+    Record {
+        on: bool,
+    },
+    /// Kunci / buka kunci ruangan tempat kamu berada.
+    Lock {
+        on: bool,
+    },
+    /// Admin: buka paksa kunci ruangan.
+    AdminUnlock {
+        room: String,
+    },
+    Mount {
+        vehicle: String,
+    },
+    Dismount,
+    Sit {
+        seat: String,
+    },
+    Stand,
+    /// Emote gerakan: thumbs / clap / salute / celebrate / backflip.
+    Gesture {
+        kind: String,
+    },
     Ping,
 }
 
@@ -66,6 +107,31 @@ pub struct PlayerView {
     pub moving: bool,
     pub dancing: bool,
     pub is_admin: bool,
+    pub mic: bool,
+    pub cam: bool,
+    pub screen: bool,
+    pub recording: bool,
+    pub screen_stream: Option<String>,
+    pub photo: Option<String>,
+    pub seat: Option<String>,
+    pub vehicle: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct LockView {
+    pub room: String,
+    pub by: PlayerId,
+    pub by_name: String,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct VehicleView {
+    pub id: String,
+    pub kind: String,
+    pub x: f64,
+    pub z: f64,
+    pub ry: f64,
+    pub driver: Option<PlayerId>,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -84,6 +150,8 @@ pub enum ServerMsg {
         players: Vec<PlayerView>,
         claims: Vec<ClaimView>,
         world: Arc<serde_json::Value>,
+        locks: Vec<LockView>,
+        vehicles: Vec<VehicleView>,
     },
     Join {
         player: PlayerView,
@@ -161,6 +229,49 @@ pub enum ServerMsg {
     },
     Error {
         message: String,
+    },
+    // ---- Tahap 2 ----
+    Rtc {
+        from: PlayerId,
+        data: serde_json::Value,
+    },
+    Media {
+        id: PlayerId,
+        mic: bool,
+        cam: bool,
+        screen: bool,
+        recording: bool,
+        screen_stream: Option<String>,
+    },
+    Locks {
+        locks: Vec<LockView>,
+    },
+    Vehicles {
+        vehicles: Vec<VehicleView>,
+    },
+    /// Pemain naik/turun kendaraan; (x, z, ry) = posisinya sesudahnya.
+    Ride {
+        id: PlayerId,
+        vehicle: Option<String>,
+        x: f64,
+        z: f64,
+        ry: f64,
+    },
+    /// Pemain duduk/berdiri; (x, z, ry) = posisinya sesudahnya.
+    Seat {
+        id: PlayerId,
+        seat: Option<String>,
+        x: f64,
+        z: f64,
+        ry: f64,
+    },
+    Gesture {
+        id: PlayerId,
+        kind: String,
+    },
+    Photo {
+        id: PlayerId,
+        photo: Option<String>,
     },
     Pong,
 }

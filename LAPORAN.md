@@ -34,7 +34,7 @@ Rencana yang sudah berjalan tidak diulang dari nol. Logika space, auth, dan DB t
 ```powershell
 copy .env.example .env            # edit GR_INVITE_CODE (dan GR_HOST=0.0.0.0 untuk LAN)
 cd frontend; npm install; npm run build; cd ..
-cd backend; cargo run --release   # atau: cargo build --release lalu backend\target\release\gather-rust.exe dari folder akar
+cargo run --release --manifest-path backend/Cargo.toml   # dari folder akar (diperbaiki di Tahap 2, lihat catatan di sana)
 ```
 
 Buka `http://localhost:8788`. Jalankan server **dari folder akar repo** (atau set `GR_STATIC_DIR` / `GR_DATA_DIR`). Catatan: `.env` lokal yang saya buat untuk uji memakai `GR_HOST=127.0.0.1` dan kode `kode-lokal-uji`. Ganti keduanya sebelum dipakai (`.env` tidak di-commit).
@@ -138,4 +138,231 @@ Commit lokal pertama: "Tahap 1: fondasi ruang". Tidak ada push.
 
 ### Berikutnya
 
-Tahap 2 (WebRTC tercakup space, share screen, record + REC, kunci ruangan + ketuk pintu) **menunggu kata "lanjut" dari Mada.**
+(Tahap 2 sudah dikerjakan setelah Mada bilang lanjut — lihat di bawah.)
+
+
+---
+
+## Tahap 2 — Suara, video, share, record, kunci, kendaraan & ekspresi (17 Desember 2026)
+
+Status: **selesai. Logika server, sinyal, dan seluruh alur klien terverifikasi dari terminal.** Suara/video/layar **nyata** antar dua browser dan tampilan 3D **belum bisa saya buktikan sendiri** karena brief melarang browser automation. Bagian itu ada di checklist manual di bawah, dan itu yang paling penting dicek.
+
+Sebelum build, server uji Tahap 1 (PID 1936, `backend\target\debug\gather-rust.exe`) saya matikan sesuai instruksi. Proses lain tidak saya sentuh.
+
+### Yang selesai
+
+**Suara & video WebRTC tercakup space**
+- Mesh per space: satu `RTCPeerConnection` per peer, dengan negosiasi "perfect negotiation" (aman bila dua orang menawar bersamaan). Peer ditentukan **server** (pesan `space`), dan server hanya meneruskan sinyal `rtc` antara dua orang yang memang terhubung. Sinyal ke orang di space lain dibuang. Topologi terkurung di `frontend/src/media.js`, jadi bisa diganti SFU tanpa mengubah aturan space.
+- STUN/TURN dari `.env` (`GR_STUN_URLS`, `GR_TURN_*`), dibagikan lewat `/api/ice` hanya ke pengguna yang login. Daftar kosong tetap jalan di satu LAN.
+- Mic (M) dan kamera (V). Status mic/kamera **terlihat semua orang**: ikon 🎙️/🔇/📷 di nameplate, di daftar Orang, dan di strip peserta (atas tengah). Video kamera tampil sebagai tile, video sendiri di-mirror. Bila browser memblokir autoplay suara, muncul tombol "Klik untuk mengaktifkan suara".
+- Mic/kamera ditukar dengan `replaceTrack` (tanpa negosiasi ulang). Stream "pembawa" dengan id stabil membuat penerima bisa membedakan kamera dan layar.
+
+**Share screen per space**
+- Satu presenter per space. Di ruangan/meja berlaku per zona. Di area terbuka, tidak boleh dua presenter yang saling terhubung. Kalau dua presenter kemudian berdekatan, penonton mendapat tab pilihan.
+- Panggung besar dengan tombol Perkecil/Perbesar dan "⏹ Berhenti berbagi" (khusus presenter). Berhenti dari tombol bawaan browser juga tertangani. Share **berhenti otomatis** bila presenter pindah space, disertai notifikasi.
+
+**Record + indikator REC**
+- Tombol Record merekam space (layar yang dibagikan atau kamera peserta + campuran semua suara yang diterima) ke kanvas 1280×720 25 fps → MediaRecorder WebM → **diunduh di komputer perekam**. Tidak ada yang diunggah.
+- Semua orang di space melihat badge merah "REC · X sedang merekam space ini", dan nameplate perekam menampilkan 🔴REC untuk semua orang. Perekam melihat timer dan tombol "Berhenti & simpan".
+- Rekaman berhenti otomatis saat perekam pindah space. Mulai/berhenti merekam tercatat di log audit. Batasannya ditulis di README.
+
+**Kunci ruangan + ketuk pintu**
+- Dari dalam ruangan berpintu: L atau tombol Kunci (dan kartu aksi). Pintu ruangan terkunci **padat bagi orang luar**, di klien maupun di server. Penghuni selalu bisa keluar.
+- Badge kunci: panel merah berdenyut + 🔒 di atas pintu, pintu merah dengan 🔒 di minimap, ikon di badge space dan toolbar.
+- Ketuk (K atau tombol di kartu aksi) dari ≤ 2 m. **Semua penghuni** mendapat bunyi + notifikasi dengan tombol "Buka kunci". Siapa pun di dalam bisa membuka. Mengetuk ruangan yang tidak terkunci memberi info "masuk saja".
+- Ruangan yang kosong (termasuk karena putus koneksi) terbuka otomatis. Admin bisa **buka paksa** dari panel Admin (juga dari kartu aksi di depan pintu); penghuni diberi tahu.
+- State kunci di server dan dikirim di `welcome`. Kunci, buka, buka otomatis, dan buka paksa tercatat di `audit_log`. Panel Admin kini menampilkan **log audit terbaru**.
+
+**Kendaraan, duduk, gerakan (tambahan Mada)**
+- **Kendaraan:** 4 sepeda (3 dekat Lounge, 1 di area terbuka timur) dan 2 mobil kecil.
+  - **E** atau tombol di kartu aksi untuk naik, E lagi untuk turun di samping kendaraan. Kendaraan tetap di tempat terakhir.
+  - Sepeda 8 m/s dengan pose mengayuh dan roda berputar. Mobil 10 m/s dengan avatar duduk di dalam. Lari 6 m/s.
+  - Tetap kena tabrakan solid, dan **tidak bisa masuk ruangan berpintu maupun personal space meja selain meja sendiri**. Divalidasi server.
+  - Satu pengemudi per kendaraan. Posisinya tersinkron ke semua orang. Model space mengikuti posisi pengemudi.
+- **Duduk:** 51 tempat duduk dibangkitkan dari furnitur.
+
+  | Furnitur | Duduk |
+  |---|---|
+  | Kursi meja & meeting | 1 orang |
+  | Kursi bar | 1 orang |
+  | Bangku Area Presentasi | beberapa orang per bangku, menghadap panggung |
+  | Sofa | beberapa orang per sofa |
+  | Beanbag | 1 orang |
+
+  - E untuk duduk. Pose duduk sesuai tinggi kursi dan menghadap arah kursi. Satu kursi satu orang.
+  - Tombol gerak, klik lantai, atau E membuat berdiri. Server menolak gerak selama masih duduk.
+- **Gerakan badan (tersinkron):** 👍 jempol (1), 👏 tepuk tangan (2), 🫡 hormat (3), 🎉 selebrasi (X: lompat tangan ke atas + confetti), 🤸 salto belakang (F: berputar sekali, mendarat di tempat). Semuanya ada di menu Emote (**Q**) bersama Lambai (G), Joget (Z), dan emoji. Selama animasi berjalan, gerakan baru ditolak di klien dan di server (anti-spam).
+- **Avatar dari foto:** panel Avatar → Foto wajah → Unggah.
+  - Pemotong persegi bisa digeser dan di-zoom, dengan panduan lingkaran. Hasilnya dikompres di browser jadi JPEG 256×256 lalu dipakai sebagai tekstur wajah. Mata/mulut bawaan disembunyikan selama foto dipakai.
+  - Terlihat semua orang dan tersimpan per akun.
+  - Server: maks 2 MB, hanya JPG/PNG (dicek dari magic bytes, bukan nama file), disimpan di `data/photos/`, dan hanya disajikan ke pengguna yang login.
+  - Tombol "Hapus foto" mengembalikan wajah biasa.
+
+### Cara menjalankan
+
+Sama dengan Tahap 1. Ada perbaikan kecil: jalankan dari **folder akar** dengan `cargo run --release --manifest-path backend/Cargo.toml` (lihat temuan di bawah). Mic/kamera/share hanya bisa dinyalakan di `http://localhost:8788` atau HTTPS (Tahap 4). Dari laptop lain lewat HTTP, orang tetap bisa mendengar dan menonton.
+
+### Hasil tes
+
+Semua uji yang memakai server dijalankan terhadap server dengan `GR_DATA_DIR` di folder sementara. `data/` proyek tidak disentuh.
+
+| Perintah | Hasil |
+|---|---|
+| `cd backend && cargo test` | **95 lolos, 0 gagal** (87 unit + 8 integrasi HTTP) |
+| `cargo clippy --all-targets` / `cargo fmt --check` | 0 peringatan / rapi |
+| `cd frontend && npm run build` | lolos (bundle JS 667 kB, gzip ±175 kB) |
+| `node scripts/smoke.mjs … --tour` (Tahap 1, regresi) | **28/28 lolos** |
+| `node scripts/smoke-t2.mjs …` (3 bot) | **41/41 lolos** |
+| `node frontend/scripts/media-check.mjs` | **14/14 lolos** |
+| `node frontend/scripts/ui-check.mjs …` | **44/44 lolos** |
+| `node frontend/scripts/game-check.mjs …` (2× berturut-turut) | **64/64 lolos, 0 error runtime** |
+| `node frontend/scripts/scene-check.mjs …` | kantor, 6 gaya rambut, pose duduk/sepeda/mobil, 5 gerakan + confetti, foto wajah, 6 kendaraan (136 mesh): tanpa error |
+
+**Cakupan `cargo test` (baru di Tahap 2)**
+
+| Area | Tes |
+|---|---|
+| Kunci ruangan (7 tes) | Kunci hanya dari dalam ruangan berpintu<br>Pintu terkunci menghalangi orang luar; ketukan sampai ke semua penghuni<br>Penghuni selalu bisa keluar<br>Ketuk ruangan terbuka → "masuk saja", harus dekat<br>Buka paksa admin tercatat dan penghuni diberi tahu<br>Ruangan kosong terbuka sendiri, juga saat putus koneksi<br>`welcome` membawa kunci aktif |
+| Media (8 tes) | Sinyal hanya antar peer terhubung, juga di area terbuka mengikuti jarak<br>Status mic/kamera terlihat semua<br>Satu presenter per ruangan tanpa mengganggu ruangan lain<br>Satu presenter di antara peer area terbuka<br>Share & REC berhenti saat presenter pindah space, tapi tidak saat berjalan di area terbuka yang sama<br>Id stream tidak valid ditolak |
+| Kendaraan/duduk/gerakan (11 tes) | Naik harus dekat, satu pengemudi<br>Turun memarkir di tempat; putus koneksi saat menyetir → kendaraan terparkir<br>Lebih cepat dari lari tapi tetap dibatasi<br>Kendaraan kena dinding, pintu, dan meja<br>Satu orang per kursi; gerak butuh berdiri; tidak bisa duduk menembus dinding<br>Grid meja dikecilkan → yang duduk di kursi meja yang hilang dibangunkan<br>Gerakan tersiar dan tidak bisa di-spam; tidak ada gerakan/joget saat menyetir |
+| Layout | Kursi dibangkitkan dengan arah hadap yang benar<br>Kendaraan terparkir di area bebas |
+| DB | **Upgrade dari DB Tahap 1:** backup dibuat sebelum migrasi kolom `photo`, akun lama utuh |
+| HTTP | Unggah/sajikan/ganti/hapus foto: batas ukuran, tipe dari magic bytes, 401 tanpa sesi, nama file aman<br>`/api/ice` butuh sesi<br>Log audit hanya untuk admin |
+
+**Cek terminal tanpa browser (baru)**
+
+- **`smoke-t2.mjs`:** tiga bot lewat server sungguhan.
+  - Offer A ke B diteruskan dengan pengirim dicap server; offer A ke C di space lain dibuang.
+  - Status mic/kamera tersiar. Presenter kedua ditolak. REC terlihat. Keluar ruangan menghentikan share + REC.
+  - Ruangan dikunci: C tertahan di pintu dan lompatan menembus pintu ditolak server. Ketukan sampai ke A dan B. A membuka, C masuk.
+  - Sepeda dinaiki, melaju tanpa koreksi, tertahan di batas meja (ditolak server juga), dan diparkir.
+  - Duduk di sofa; gerak saat duduk ditolak; berdiri.
+  - Lima gerakan tersinkron dan salto tidak bisa di-spam.
+  - Foto diunggah, dimuat B, 401 tanpa sesi, SVG ditolak, lalu dihapus.
+- **`media-check.mjs`:** logika `MediaMesh` dengan `RTCPeerConnection` tiruan.
+  - Negosiasi konvergen saat kedua sisi menawar bersamaan.
+  - Mic, kamera, dan layar sampai ke peer, dan kamera tidak tertukar dengan layar.
+  - Mic mati/nyala tanpa negosiasi ulang. Koneksi ditutup saat keluar space.
+  - Offer yang datang sebelum pesan `space` tetap tersambung.
+- **`ui-check.mjs`:** modul UI di DOM tiruan.
+  - Semua kartu aksi memicu aksi yang benar, dan toast ketukan punya "Buka kunci".
+  - Tombol toolbar dan menu gerakan bekerja.
+  - Strip peserta, panggung layar + tab, badge REC dan timer, tombol aktifkan suara.
+  - Perekam menggambar dan mencampur audio (menyesuaikan saat peserta berganti) → Blob WebM.
+  - Panel admin "Buka paksa", serta pemotong foto (tolak tipe/ukuran, hasil JPEG).
+- **`game-check.mjs` (paling dekat dengan uji browser):** kelas `Game` asli (seluruh `game.js` + HUD, toolbar, panel, minimap, scene, MediaMesh, perekam) berjalan di Node dengan DOM tiruan dan renderer WebGL tiruan. Klien tersambung ke server sungguhan bersama satu bot, dan dikendalikan lewat **event keyboard tiruan dan klik tombol**, jalur yang sama dengan pengguna. Skenarionya:
+  - Berjalan ke ruang meeting tanpa koreksi server.
+  - M → mic, offer WebRTC sampai ke bot.
+  - Panggung layar bot muncul; ikut berbagi ditolak. REC bot tampil.
+  - Record → keluar ruangan → rekaman berhenti dan file diunduh.
+  - L mengunci; bot tertahan dan mengetuk; klik "Buka kunci" di toast.
+  - E duduk menghadap sofa, W berdiri, F saat duduk → berdiri lalu salto.
+  - Gerakan 1/2/3/X/Z, menu Q/Escape.
+  - E naik sepeda, ≥ 7,8 m/s tanpa koreksi, E turun dan sepeda terparkir.
+  - Panel Avatar: unggah → crop → wajah foto (bot ikut menerima) → hapus → Simpan.
+  - Keluar.
+
+  Loop render tetap berjalan dan tidak ada satu pun error runtime.
+
+### Temuan & perbaikan selama verifikasi
+
+1. **Bug kamera tertukar layar (diperbaiki, ada tesnya).** Setelah seseorang berhenti berbagi layar, stream layar lamanya masih ada di koneksi dan bisa dikira stream kamera, sehingga tile kamera orang itu bisa menampilkan frame layar yang beku. Sekarang id stream yang pernah diumumkan sebagai layar diingat per peer.
+2. **Tombol di badge REC/tab layar** dibangun ulang hanya bila isinya berubah, supaya tidak "hilang" saat diklik ketika timer berdetak.
+3. **Cara menjalankan di README Tahap 1 salah.** Tertulis "dari folder akar", tapi perintahnya `cd backend` lalu `cargo run`, padahal `GR_DATA_DIR`/`GR_STATIC_DIR` relatif ke folder kerja. Dari `backend/`, database dibuat di `backend/data/` dan frontend tidak ditemukan. README sudah diperbaiki (`cargo run --release --manifest-path backend/Cargo.toml` dari folder akar). Server kini mencetak folder data yang dipakai dan memberi peringatan bila dijalankan dari `backend/`.
+4. **Ada database di `backend/data/gather.sqlite`** (terakhir diubah 17 Des 12:38), kemungkinan dari server uji Tahap 1 yang dijalankan dari folder `backend/`, jadi mungkin berisi akun uji Mada/Moona. **Tidak saya buka, ubah, pindah, atau hapus.** Saya hanya menambahkan `/backend/data/` ke `.gitignore` supaya tidak ter-commit. Ada dua pilihan, keputusannya di Mada:
+   - Memakai lagi data itu: jalankan dari folder akar dengan `GR_DATA_DIR=backend/data`. Server Tahap 2 akan mem-backup file itu dulu ke `backend/data/backups/` sebelum menambah kolom `photo`.
+   - Mulai baru di `data/`.
+
+### Keputusan yang saya ambil sendiri
+
+1. **Mesh, bukan SFU:** paling sederhana untuk grup kecil tanpa server media tambahan. Batas wajarnya ±6 orang per space dengan kamera menyala.
+2. **Rekaman diunduh lokal di komputer perekam**, tidak disimpan di server: lebih privat, dan tidak ada data yang menumpuk di laptop kantor. Siapa pun boleh merekam, tapi REC selalu terlihat oleh space itu dan tercatat di audit.
+3. **Share dan record berhenti otomatis saat pindah space**, supaya tidak ada yang "terbawa" ke space lain.
+4. **Ruangan terkunci yang kosong terbuka sendiri**, supaya tidak ada ruangan yang terkunci selamanya.
+5. **Shortcut berubah:**
+   - Menu Emote pindah dari E ke **Q**, karena E dipakai untuk duduk/naik sesuai brief.
+   - M/V untuk mic/kamera.
+   - 1/2/3/X/F untuk gerakan.
+6. **"Tombol apa pun untuk berdiri":**
+   - Tombol gerak, klik lantai/minimap, E, F (salto), X (selebrasi), dan Z (joget) membuat avatar berdiri. Untuk F/X/Z, gerakannya langsung dijalankan setelah berdiri.
+   - **Jempol, tepuk tangan, hormat, lambai, dan emoji boleh sambil duduk**, supaya penonton di bangku Area Presentasi bisa tepuk tangan tanpa berdiri.
+   - Shortcut UI (mic, kamera, chat, kunci) tidak membuat berdiri.
+7. **Kendaraan tidak padat bagi pejalan kaki** (bisa dilewati), supaya kendaraan yang diparkir sembarangan tidak pernah menutup pintu atau lorong.
+8. **Posisi kendaraan disimpan di memori server.** Setelah restart, kendaraan kembali ke parkiran awal.
+9. **Kendaraan tidak bisa masuk ruangan berpintu mana pun**, juga yang tidak terkunci (brief: "ruangan berpintu sempit"). Lounge dan Area Presentasi (tanpa pintu) bisa dimasuki. Meja sendiri bisa dimasuki, meja orang lain tidak.
+10. **Turun dari kendaraan** menaruh avatar di sisi kendaraan yang bebas. **Berdiri dari kursi** menaruh avatar di titik bebas terdekat di depan/samping kursi.
+11. **Duduk hanya di kursi dalam space yang sama** (tidak bisa duduk menembus dinding/kaca), jarak ≤ 1,3 m.
+12. **Foto lama tidak dihapus program:** saat diganti/dihapus, filenya dipindah ke `data/photos/removed/` dan tidak disajikan lagi, sesuai larangan hapus data. Operator boleh mengosongkan folder itu sendiri.
+13. **Foto masuk diterima sampai 15 MB di browser** (foto HP biasanya besar), lalu dikompres jadi ±20–40 kB. Batas 2 MB dan cek tipe ditegakkan di server.
+14. **Status mic/kamera terlihat semua orang** (bukan hanya satu space), seperti status ketersediaan. Suara/videonya sendiri tetap tercakup space.
+15. **Admin bisa buka paksa** dari panel Admin atau dari depan pintu. Log audit terbaru (40 entri) tampil di panel Admin.
+
+### Yang belum terverifikasi / batasan jujur
+
+- **Suara, video, dan layar sungguhan antar dua browser belum saya dengar/lihat.** Yang terbukti: aturan siapa-terhubung-ke-siapa dan relay sinyal di server (tes + bot); logika negosiasi dan pemetaan stream dengan `RTCPeerConnection` tiruan; seluruh alur UI klien di Node. Interop WebRTC sungguhan (codec, ICE, echo cancellation, autoplay) hanya bisa dibuktikan lewat checklist di bawah.
+- **Rekaman:** isi video/suara file WebM yang sesungguhnya belum diputar. Di Node yang teruji hanya alurnya (kanvas digambar, audio dicampur, file dibuat). Suara orang lain di rekaman bergantung pada Chrome mengalirkan audio WebRTC ke WebAudio (biasanya aman karena audionya juga diputar elemen `<audio>`), jadi mohon dicek.
+- **Tampilan 3D:** pose duduk/kayuh/menyetir, salto, confetti, wajah foto di kepala, panel kunci di pintu, dan model kendaraan dibangun dan dianimasikan tanpa error, tapi bentuk dan proporsinya belum saya lihat. Kemungkinan perlu penyetelan visual kecil.
+- **HTTP dari laptop lain:** mic/kamera/share tidak bisa dinyalakan (aturan browser), dan klien memberi pesan yang jelas. Uji dengan dua orang di laptop berbeda menunggu HTTPS di Tahap 4. Di Tahap 2, uji dua browser di **satu laptop** (`localhost`).
+- Performa mesh dengan banyak kamera sekaligus dan beban perekam belum diukur.
+
+### Checklist manual untuk Mada (dua browser / dua orang)
+
+Siapkan dari folder akar: `cargo run --release --manifest-path backend/Cargo.toml`. Buka **`http://localhost:8788`** di **Chrome biasa** (akun A) dan **jendela Incognito** (akun B) di laptop yang sama. Pakai headset bila bisa, supaya tidak berdengung.
+
+**Suara & video**
+- [ ] A dan B masuk Ruang Meeting Besar. A tekan **M** → izinkan mic. B mendengar A (bila muncul "Klik untuk mengaktifkan suara" di atas, klik dulu). Ikon 🎙️ muncul di nameplate A, daftar Orang, dan strip atas di layar B.
+- [ ] A tekan M lagi → B tidak mendengar, ikon 🔇 terlihat di layar B. Nyalakan lagi → suara kembali tanpa reload.
+- [ ] A tekan **V** → B melihat video A di strip atas. Video sendiri tampil ter-mirror di layar A. Matikan → tile kembali jadi nama saja.
+- [ ] B keluar pintu (masih dekat) → suara/video A **hilang** di B. Masuk lagi → kembali dalam beberapa detik.
+- [ ] Area terbuka: berdekatan → terdengar. Menjauh (> 4,5 m) → putus.
+- [ ] Meja: A di mejanya, B di luar garis meja → tidak terdengar. B masuk garis → terdengar.
+
+**Share screen**
+- [ ] A di ruang meeting, klik **Share** → pilih layar/jendela. B (di ruangan) melihat panggung besar "A berbagi layar". Perkecil/Perbesar bekerja.
+- [ ] Saat A berbagi, B klik Share → ditolak "satu presenter per space".
+- [ ] Orang di luar ruangan tidak melihat layar A.
+- [ ] A klik "⏹ Berhenti berbagi" (atau tombol "Stop sharing" bawaan Chrome) → panggung hilang di B. Kamera A (bila menyala) tetap tampil sebagai kamera, bukan layar beku.
+- [ ] A berbagi lalu berjalan keluar ruangan → share berhenti otomatis + notifikasi.
+
+**Record**
+- [ ] A (atau B) klik **Record** di ruangan saat ada share/kamera dan orang bicara. Semua orang di ruangan melihat badge merah REC + nama perekam, dan nameplate perekam menunjukkan 🔴REC. Orang di luar ruangan tidak melihat badge REC.
+- [ ] Setelah ±20 detik klik "Berhenti & simpan" → file `rekaman-ruang-meeting-besar-….webm` terunduh. Putar di Chrome/VLC: ada gambar layar atau kamera peserta, **suara kedua orang**, dan tanda REC + judul di atas.
+- [ ] Mulai rekam lalu keluar ruangan → rekaman berhenti otomatis dan file tetap terunduh.
+
+**Kunci ruangan + ketuk**
+- [ ] A di dalam Ruang Meeting Kecil tekan **L** → panel merah 🔒 di atas pintu dan pintu merah di minimap, terlihat juga di layar B.
+- [ ] B di luar tidak bisa masuk (berhenti di pintu). Kartu kiri atas menawarkan "Ketuk pintu (K)". B tekan K → A mendengar ketukan + notifikasi "Buka kunci". A klik → B bisa masuk.
+- [ ] A keluar dari ruangan yang terkunci (bisa). Ruangan kosong → kunci hilang sendiri.
+- [ ] Admin (akun pertama) di luar ruangan terkunci: kartu "Admin: buka paksa" atau menu Admin → Ruangan terkunci → Buka paksa. Penghuni diberi tahu, dan log audit di panel Admin mencatatnya.
+- [ ] Lounge/Area Presentasi: tombol Kunci nonaktif.
+
+**Kendaraan**
+- [ ] Dekat sepeda di sebelah Lounge: kartu "E Naik sepeda" → E → avatar mengayuh dan roda berputar, lebih cepat dari lari, terlihat di layar B.
+- [ ] Bersepeda menabrak meja/dinding/kaca → meluncur, tidak tembus. Tidak bisa masuk ruangan berpintu atau meja orang lain.
+- [ ] E → turun di samping. Sepeda tetap di tempat itu (juga di layar B dan minimap). B tidak bisa memakai sepeda yang sedang dipakai A ("Sedang dipakai A").
+- [ ] Mobil kecil: avatar duduk di dalam, lebih cepat dari sepeda.
+
+**Duduk**
+- [ ] Dekat kursi meja / kursi meeting / sofa Lounge / bangku Area Presentasi / beanbag / kursi bar: E → duduk menghadap arah kursi, tinggi pas. B melihat A duduk.
+- [ ] W atau klik lantai → berdiri lalu jalan. B tidak bisa duduk di kursi yang sedang A duduki.
+- [ ] Duduk di bangku presentasi lalu tekan 2 (tepuk tangan) → bertepuk sambil duduk.
+
+**Gerakan**
+- [ ] F = salto belakang sekali, mendarat di tempat, terlihat B. Menekan F berulang saat animasi berjalan tidak memulai salto baru.
+- [ ] X = selebrasi (lompat tangan ke atas + confetti). 1 = jempol, 2 = tepuk tangan, 3 = hormat. Menu **Q** berisi semua gerakan + Lambai + Joget + emoji. Semua terlihat di layar B.
+
+**Foto wajah**
+- [ ] Toolbar Avatar → Foto wajah → Unggah foto (JPG/PNG dari HP). Geser + zoom sampai wajah pas di lingkaran → "Pakai foto ini". Wajah avatar di pratinjau, di layar sendiri, dan di layar B berganti jadi foto.
+- [ ] Refresh / login ulang → foto tetap. File GIF atau file selain gambar ditolak.
+- [ ] "Hapus foto" → kembali ke wajah biasa di semua layar.
+
+**Regresi Tahap 1 (singkat)**
+- [ ] WASD/klik-jalan/joystick, chat tercakup, claim meja + tutup/ketuk meja, admin grid masih berfungsi. Emote emoji kini di **Q** (bukan E).
+
+### Commit
+
+Commit lokal kedua: "Tahap 2: suara, video, share, record, kunci ruangan, kendaraan & ekspresi". Tidak ada push.
+
+### Berikutnya
+
+Tahap 3 (game party + game papan di Sudut Game) **menunggu kata "lanjut" dari Mada.**

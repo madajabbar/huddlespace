@@ -1,0 +1,270 @@
+// WebRTC mesh per space (suara, kamera, berbagi layar).
+//
+// Server yang menentukan siapa peer kita (pesan `space`) dan hanya meneruskan
+// sinyal `rtc` antara dua orang yang sedang terhubung — klien tidak bisa
+// menyambung ke orang di space lain. Topologi: satu RTCPeerConnection per peer
+// (mesh), negosiasi "perfect negotiation". Untuk pindah ke SFU cukup ganti
+// kelas ini; aturan space di server tidak berubah.
+import { api } from './api.js';
+
+export const INSECURE_MSG = 'Mic, kamera, dan berbagi layar butuh HTTPS (atau localhost). Mode HTTP hanya bisa mendengar/menonton orang lain. HTTPS disiapkan di Tahap 4.';
+
+export class MediaMesh {
+  /**
+   * @param {object} o
+   * @param {number} o.myId
+   * @param {(to:number, data:object)=>void} o.send  kirim sinyal ke satu peer
+   * @param {()=>void} o.onChange  status/stream berubah (gambar ulang UI)
+   * @param {(id:number)=>string|null} o.screenIdOf  id stream layar yang diumumkan peer
+   */
+  constructor({ myId, send, onChange, screenIdOf }) {
+    this.myId = myId;
+    this.send = send;
+    this.onChange = onChange;
+    this.screenIdOf = screenIdOf;
+    this.iceServers = [];
+    this.peers = new Map();
+    this.mic = null;
+    this.cam = null;
+    this.screen = null;
+    // MediaStream "pembawa" dengan id stabil: penerima membedakan kamera vs
+    // layar dari id stream ini, walau track-nya berganti (replaceTrack).
+    this.mainCarrier = new MediaStream();
+    this.screenCarrier = new MediaStream();
+    this.audioBox = document.createElement('div');
+    this.audioBox.style.display = 'none';
+    document.body.append(this.audioBox);
+    this.audioBlocked = false;
+  }
+
+  get secure() {
+    return !!(window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
+  }
+
+  get canShare() {
+    return !!(window.isSecureContext && navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia);
+  }
+
+  get screenStreamId() {
+    return this.screenCarrier.id;
+  }
+
+  async loadIce() {
+    try {
+      const r = await api('GET', '/api/ice');
+      this.iceServers = r.iceServers || [];
+    } catch { /* tanpa STUN/TURN: kandidat LAN saja */ }
+  }
+
+  /** Sinkronkan koneksi dengan daftar peer dari server. */
+  setPeers(ids) {
+    if (typeof RTCPeerConnection === 'undefined') return; // browser tanpa WebRTC: hanya chat
+    for (const id of [...this.peers.keys()]) if (!ids.has(id)) this.closePeer(id);
+    for (const id of ids) if (!this.peers.has(id)) this.openPeer(id);
+    this.onChange();
+  }
+
+  openPeer(id) {
+    const pc = new RTCPeerConnection({ iceServers: this.iceServers });
+    // screenIds: id stream yang pernah diumumkan sebagai layar oleh peer ini.
+    // Setelah dia berhenti berbagi, stream layarnya tetap ada di koneksi (track
+    // dibisukan) dan tidak boleh dikira stream kamera.
+    const peer = { id, pc, polite: this.myId > id, makingOffer: false, ignoreOffer: false, streams: new Map(), audioEls: new Map(), senders: {}, screenIds: new Set() };
+    pc.onnegotiationneeded = async () => {
+      try {
+        peer.makingOffer = true;
+        await pc.setLocalDescription();
+        this.send(id, { description: pc.localDescription });
+      } catch (e) {
+        console.warn('rtc negosiasi', e);
+      } finally {
+        peer.makingOffer = false;
+      }
+    };
+    pc.onicecandidate = ({ candidate }) => { if (candidate) this.send(id, { candidate }); };
+    pc.ontrack = (e) => {
+      const stream = e.streams[0] || new MediaStream([e.track]);
+      peer.streams.set(stream.id, stream);
+      if (e.track.kind === 'audio') this.playAudio(peer, stream);
+      e.track.onunmute = () => this.onChange();
+      e.track.onmute = () => this.onChange();
+      stream.onremovetrack = () => this.onChange();
+      this.onChange();
+    };
+    pc.onconnectionstatechange = () => {
+      if (pc.connectionState === 'failed') pc.restartIce();
+      this.onChange();
+    };
+    this.peers.set(id, peer);
+    this.attachLocal(peer);
+  }
+
+  closePeer(id) {
+    const p = this.peers.get(id);
+    if (!p) return;
+    p.pc.onnegotiationneeded = p.pc.onicecandidate = p.pc.ontrack = p.pc.onconnectionstatechange = null;
+    p.pc.close();
+    for (const el of p.audioEls.values()) { el.srcObject = null; el.remove(); }
+    this.peers.delete(id);
+  }
+
+  closeAll() {
+    for (const id of [...this.peers.keys()]) this.closePeer(id);
+    this.onChange();
+  }
+
+  playAudio(peer, stream) {
+    if (peer.audioEls.has(stream.id)) return;
+    const el = document.createElement('audio');
+    el.autoplay = true;
+    el.srcObject = stream;
+    this.audioBox.append(el);
+    peer.audioEls.set(stream.id, el);
+    el.play().catch(() => { this.audioBlocked = true; this.onChange(); });
+  }
+
+  /** Dipanggil dari klik pengguna bila autoplay audio diblokir browser. */
+  resumeAudio() {
+    this.audioBlocked = false;
+    for (const p of this.peers.values()) for (const el of p.audioEls.values()) el.play().catch(() => { this.audioBlocked = true; });
+    this.onChange();
+  }
+
+  async onSignal(from, data) {
+    let peer = this.peers.get(from);
+    // Server hanya meneruskan sinyal antar peer yang terhubung; bila pesan
+    // `space` kita belum memuat dia, buat koneksinya sekarang.
+    if (!peer && typeof RTCPeerConnection !== 'undefined' && data && data.description && data.description.type === 'offer') {
+      this.openPeer(from);
+      peer = this.peers.get(from);
+    }
+    if (!peer) return;
+    const pc = peer.pc;
+    try {
+      if (data.description) {
+        const d = data.description;
+        const collision = d.type === 'offer' && (peer.makingOffer || pc.signalingState !== 'stable');
+        peer.ignoreOffer = !peer.polite && collision;
+        if (peer.ignoreOffer) return;
+        await pc.setRemoteDescription(d);
+        if (d.type === 'offer') {
+          await pc.setLocalDescription();
+          this.send(from, { description: pc.localDescription });
+        }
+      } else if (data.candidate) {
+        try {
+          await pc.addIceCandidate(data.candidate);
+        } catch (e) {
+          if (!peer.ignoreOffer) console.warn('rtc ice', e);
+        }
+      }
+    } catch (e) {
+      console.warn('rtc sinyal', e);
+    }
+  }
+
+  // ---------- track lokal ----------
+
+  attachLocal(peer) {
+    this.setSender(peer, 'mic', this.mic, this.mainCarrier);
+    this.setSender(peer, 'cam', this.cam, this.mainCarrier);
+    this.setSender(peer, 'screen', this.screen ? this.screen.getVideoTracks()[0] || null : null, this.screenCarrier);
+    this.setSender(peer, 'screenAudio', this.screen ? this.screen.getAudioTracks()[0] || null : null, this.screenCarrier);
+  }
+
+  setSender(peer, slot, track, carrier) {
+    const s = peer.senders[slot];
+    if (s) {
+      s.replaceTrack(track).catch((e) => console.warn('replaceTrack', e));
+      return;
+    }
+    if (track) peer.senders[slot] = peer.pc.addTrack(track, carrier);
+  }
+
+  updateSenders() {
+    for (const p of this.peers.values()) this.attachLocal(p);
+    this.onChange();
+  }
+
+  async setMic(on) {
+    if (on) {
+      if (!this.secure) throw new Error(INSECURE_MSG);
+      const s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      if (this.mic) this.mic.stop();
+      this.mic = s.getAudioTracks()[0];
+    } else if (this.mic) {
+      this.mic.stop();
+      this.mic = null;
+    }
+    this.updateSenders();
+  }
+
+  async setCam(on) {
+    if (on) {
+      if (!this.secure) throw new Error(INSECURE_MSG);
+      const s = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 20, max: 30 } } });
+      if (this.cam) this.cam.stop();
+      this.cam = s.getVideoTracks()[0];
+    } else if (this.cam) {
+      this.cam.stop();
+      this.cam = null;
+    }
+    this.updateSenders();
+  }
+
+  /** Minta pengguna memilih layar/jendela. `onEnded` dipanggil bila dihentikan dari browser. */
+  async startShare(onEnded) {
+    if (!this.canShare) throw new Error(INSECURE_MSG);
+    const s = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 15, max: 30 } }, audio: true });
+    this.stopShare(false);
+    this.screen = s;
+    const v = s.getVideoTracks()[0];
+    if (v) v.onended = () => { if (this.screen === s) { this.stopShare(); onEnded && onEnded(); } };
+    this.updateSenders();
+    return this.screenCarrier.id;
+  }
+
+  stopShare(update = true) {
+    if (!this.screen) return;
+    for (const t of this.screen.getTracks()) { t.onended = null; t.stop(); }
+    this.screen = null;
+    if (update) this.updateSenders();
+  }
+
+  stopAllLocal() {
+    if (this.mic) { this.mic.stop(); this.mic = null; }
+    if (this.cam) { this.cam.stop(); this.cam = null; }
+    this.stopShare(false);
+    this.updateSenders();
+  }
+
+  // ---------- stream peer (untuk UI & rekaman) ----------
+
+  /** { main, screen } MediaStream dari peer (null bila belum ada). */
+  streamsOf(id) {
+    const p = this.peers.get(id);
+    if (!p) return { main: null, screen: null };
+    const sid = this.screenIdOf(id);
+    if (sid) p.screenIds.add(sid);
+    let main = null, screen = null;
+    for (const [k, s] of p.streams) {
+      if (k === sid) screen = s;
+      else if (!p.screenIds.has(k)) main = s;
+    }
+    return { main, screen };
+  }
+
+  connectionState(id) {
+    const p = this.peers.get(id);
+    return p ? p.pc.connectionState : 'none';
+  }
+
+  /** Semua track audio yang sedang terdengar (untuk dicampur saat merekam). */
+  audioTracks() {
+    const out = [];
+    if (this.mic) out.push(this.mic);
+    if (this.screen) out.push(...this.screen.getAudioTracks());
+    for (const p of this.peers.values()) for (const s of p.streams.values()) out.push(...s.getAudioTracks());
+    return out.filter((t) => t.readyState === 'live');
+  }
+}

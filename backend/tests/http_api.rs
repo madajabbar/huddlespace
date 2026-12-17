@@ -244,3 +244,167 @@ async fn registration_closed_without_invite_code() {
         StatusCode::FORBIDDEN
     );
 }
+
+impl Api {
+    /// Kirim byte mentah (unggah foto); mengembalikan status, JSON, dan byte jawaban.
+    async fn raw(
+        &self,
+        method: &str,
+        path: &str,
+        cookie: Option<&str>,
+        body: Vec<u8>,
+    ) -> (StatusCode, Value, Vec<u8>, Option<String>) {
+        let mut req = Request::builder().method(method).uri(path);
+        if let Some(c) = cookie {
+            req = req.header(header::COOKIE, c);
+        }
+        let req = req
+            .header(header::CONTENT_TYPE, "application/octet-stream")
+            .body(Body::from(body))
+            .unwrap();
+        let res = self.app.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let ct = res
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .map(|v| v.to_str().unwrap().to_string());
+        let bytes = res.into_body().collect().await.unwrap().to_bytes().to_vec();
+        let json = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        (status, json, bytes, ct)
+    }
+}
+
+/// JPEG mini yang sah secara tanda tangan (isi tidak didekode server).
+fn tiny_jpeg() -> Vec<u8> {
+    let mut v = vec![
+        0xFF, 0xD8, 0xFF, 0xE0, 0x00, 0x10, b'J', b'F', b'I', b'F', 0x00,
+    ];
+    v.extend(std::iter::repeat_n(0x55, 600));
+    v.extend([0xFF, 0xD9]);
+    v
+}
+
+#[tokio::test]
+async fn photo_upload_serve_replace_and_remove() {
+    let api = Api::new();
+    let (_, _, c1) = api.register("mada").await;
+    let c1 = c1.unwrap();
+    let (_, _, c2) = api.register("moona").await;
+    let c2 = c2.unwrap();
+
+    // Tanpa sesi ditolak.
+    let (s, ..) = api.raw("POST", "/api/me/photo", None, tiny_jpeg()).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    // Bukan JPG/PNG ditolak (dicek dari isi, bukan header).
+    let (s, ..) = api
+        .raw(
+            "POST",
+            "/api/me/photo",
+            Some(&c1),
+            b"<html>bukan foto</html>".to_vec(),
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    // Lebih dari 2 MB ditolak.
+    let mut big = tiny_jpeg();
+    big.resize(2 * 1024 * 1024 + 10, 0x55);
+    let (s, ..) = api.raw("POST", "/api/me/photo", Some(&c1), big).await;
+    assert_eq!(s, StatusCode::PAYLOAD_TOO_LARGE);
+
+    // Unggah sah.
+    let (s, body, ..) = api
+        .raw("POST", "/api/me/photo", Some(&c1), tiny_jpeg())
+        .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let name = body["photo"].as_str().unwrap().to_string();
+    assert!(name.starts_with("1-") && name.ends_with(".jpg"), "{name}");
+    // /api/me memuat foto.
+    let (_, me, _) = api.call("GET", "/api/me", Some(&c1), None).await;
+    assert_eq!(me["user"]["photo"], name.as_str());
+    // Pengguna lain yang masuk bisa melihat; tanpa sesi tidak.
+    let path = format!("/api/photos/{name}");
+    let (s, _, bytes, ct) = api.raw("GET", &path, Some(&c2), vec![]).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(ct.as_deref(), Some("image/jpeg"));
+    assert_eq!(bytes, tiny_jpeg());
+    let (s, ..) = api.raw("GET", &path, None, vec![]).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    // Nama aneh / path traversal ditolak.
+    for bad in [
+        "..%2Fgather.sqlite",
+        "1-zzzzzzzzzzzzzzzz.jpg",
+        "1-0123456789abcdef.gif",
+        "gather.sqlite",
+    ] {
+        let (s, ..) = api
+            .raw("GET", &format!("/api/photos/{bad}"), Some(&c2), vec![])
+            .await;
+        assert_eq!(s, StatusCode::NOT_FOUND, "{bad}");
+    }
+
+    // Ganti foto: nama baru, yang lama tidak disajikan lagi.
+    let (_, body, ..) = api
+        .raw("POST", "/api/me/photo", Some(&c1), tiny_jpeg())
+        .await;
+    let name2 = body["photo"].as_str().unwrap().to_string();
+    assert_ne!(name, name2);
+    let (s, ..) = api.raw("GET", &path, Some(&c2), vec![]).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    // Foto lama dipindah (tidak dihapus) ke photos/removed.
+    assert!(
+        api._dir
+            .path()
+            .join("photos")
+            .join("removed")
+            .join(&name)
+            .exists()
+    );
+
+    // Hapus foto → kembali ke wajah biasa.
+    let (s, body, ..) = api.raw("DELETE", "/api/me/photo", Some(&c1), vec![]).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(body["photo"], Value::Null);
+    let (_, me, _) = api.call("GET", "/api/me", Some(&c1), None).await;
+    assert_eq!(me["user"]["photo"], Value::Null);
+    let (s, ..) = api
+        .raw("GET", &format!("/api/photos/{name2}"), Some(&c2), vec![])
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn ice_config_needs_session_and_audit_log_is_admin_only() {
+    let api = Api::new();
+    let (s, ..) = api.call("GET", "/api/ice", None, None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (_, _, admin) = api.register("mada").await;
+    let admin = admin.unwrap();
+    let (_, _, user) = api.register("moona").await;
+    let user = user.unwrap();
+    // Tanpa STUN/TURN di konfigurasi: daftar kosong (cukup kandidat LAN).
+    let (s, body, _) = api.call("GET", "/api/ice", Some(&user), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(body["iceServers"], json!([]));
+
+    let (s, ..) = api.call("GET", "/api/admin/audit", Some(&user), None).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    // Admin mengubah grid → tercatat dan terbaca di log.
+    api.call(
+        "PUT",
+        "/api/admin/desk-grid",
+        Some(&admin),
+        Some(json!({ "rows": 4, "cols": 4 })),
+    )
+    .await;
+    let (s, body, _) = api
+        .call("GET", "/api/admin/audit", Some(&admin), None)
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    let items = body["items"].as_array().unwrap();
+    assert!(
+        items
+            .iter()
+            .any(|i| i["action"] == "set_desk_grid" && i["who"] == "MADA"),
+        "{body}"
+    );
+}

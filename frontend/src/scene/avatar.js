@@ -1,5 +1,7 @@
 // Avatar chibi: kepala besar, badan kecil, rambut & aksesori bisa diganti.
-// Animasi: jalan, lari, melambai (wave), joget, emote melayang, not musik.
+// Animasi: jalan, lari, melambai (wave), joget, emote melayang, not musik,
+// pose duduk / naik sepeda / menyetir mobil, gerakan (jempol, tepuk tangan,
+// hormat, selebrasi + confetti, backflip), dan wajah dari foto.
 import * as THREE from 'three';
 import { textTexture, emojiTexture, noteTexture } from './textures.js';
 import { STATUS_COLOR } from '../util.js';
@@ -39,7 +41,15 @@ const geo = {
   hand: new THREE.SphereGeometry(0.07, 10, 8),
   shoe: new THREE.BoxGeometry(0.16, 0.08, 0.24),
   shadow: new THREE.CircleGeometry(0.42, 24),
+  thumb: new THREE.CapsuleGeometry(0.028, 0.07, 4, 8),
+  confetti: new THREE.PlaneGeometry(0.06, 0.1),
 };
+const CONFETTI_MATS = ['#ff7eb6', '#7ef0ff', '#ffd36e', '#81b29a', '#e07a5f', '#b8a1ff'].map(
+  (c) => new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide }),
+);
+/** Durasi (detik) gerakan; harus sama dengan server (hub/motion.rs). */
+export const GESTURE_DUR = { thumbs: 1.6, clap: 1.8, salute: 1.6, celebrate: 1.8, backflip: 1.1 };
+const ease = (k) => k * k * (3 - 2 * k);
 const shadowMat = new THREE.MeshBasicMaterial({ color: '#000', transparent: true, opacity: 0.28, depthWrite: false });
 
 function std(color) {
@@ -62,8 +72,17 @@ export class Avatar {
     this.effects = [];
     this.noteTimer = 0;
     this.label = null;
+    this.pose = 'stand';
+    this.seatH = 0.46;
+    this.pedal = 0;
+    this.gest = null;
+    this.confetti = [];
+    this.flags = {};
+    this.photoUrl = null;
+    this.facePatch = null;
     this.setAppearance(data.avatar);
-    this.setLabel(data.name, data.status || 'available');
+    this.setLabel(data.name, data.status || 'available', data.flags || {});
+    if (data.photo) this.setPhoto(data.photo);
   }
 
   setAppearance(a) {
@@ -116,6 +135,7 @@ export class Avatar {
     hm.castShadow = true;
     head.add(hm);
     // wajah menghadap -z (arah "depan" avatar)
+    this.faceParts = [];
     for (const s of [-1, 1]) {
       const e = new THREE.Mesh(geo.eye, std('#1d1411'));
       e.position.set(s * 0.12, 0.02, -0.33);
@@ -125,16 +145,79 @@ export class Avatar {
       blush.position.set(s * 0.2, -0.08, -0.3);
       blush.scale.set(1.3, 0.7, 0.4);
       head.add(blush);
+      this.faceParts.push(e, blush);
     }
     const mouth = new THREE.Mesh(new THREE.TorusGeometry(0.04, 0.012, 6, 12, Math.PI), std('#7a2e2e'));
     mouth.position.set(0, -0.1, -0.345);
     mouth.rotation.z = Math.PI;
     head.add(mouth);
+    this.faceParts.push(mouth);
+    // Jempol (tampil saat gerakan "jempol"), menempel di tangan kanan.
+    this.thumb = new THREE.Mesh(geo.thumb, skin);
+    this.thumb.visible = false;
+    this.arms[1].add(this.thumb);
     this.buildHair(head, a.hair_style, hair);
     if (a.glasses) this.buildGlasses(head);
     if (a.hat) this.buildHat(head, a);
     if (a.headphones) this.buildHeadphones(head);
     B.add(head);
+    this.facePatch = null;
+    if (this.photoUrl) this.applyPhoto();
+  }
+
+  // ---------- wajah dari foto ----------
+
+  setPhoto(url) {
+    if ((url || null) === this.photoUrl && (this.facePatch || !url)) return;
+    this.photoUrl = url || null;
+    this.applyPhoto();
+  }
+
+  applyPhoto() {
+    if (this.facePatch) {
+      this.head.remove(this.facePatch);
+      this.facePatch.material.map.dispose();
+      this.facePatch.material.dispose();
+      this.facePatch.geometry.dispose();
+      this.facePatch = null;
+    }
+    for (const m of this.faceParts) m.visible = !this.photoUrl;
+    if (!this.photoUrl) return;
+    const token = (this.photoToken = (this.photoToken || 0) + 1);
+    const head = this.head;
+    const img = new Image();
+    img.onload = () => {
+      if (token !== this.photoToken || head !== this.head) return;
+      const c = document.createElement('canvas');
+      c.width = c.height = 256;
+      const g = c.getContext('2d');
+      // Potong bundar dengan tepi lembut supaya menyatu dengan kulit kepala.
+      g.save();
+      g.beginPath();
+      g.arc(128, 128, 124, 0, Math.PI * 2);
+      g.clip();
+      g.drawImage(img, 0, 0, 256, 256);
+      g.restore();
+      g.globalCompositeOperation = 'destination-in';
+      const rg = g.createRadialGradient(128, 128, 96, 128, 128, 126);
+      rg.addColorStop(0, 'rgba(0,0,0,1)');
+      rg.addColorStop(1, 'rgba(0,0,0,0)');
+      g.fillStyle = rg;
+      g.fillRect(0, 0, 256, 256);
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const mat = new THREE.MeshStandardMaterial({ map: tex, transparent: true, roughness: 0.8, alphaTest: 0.02 });
+      // Potongan bola di depan kepala (menghadap -z), sedikit di bawah ekuator.
+      const span = 1.56;
+      const patch = new THREE.Mesh(
+        new THREE.SphereGeometry(0.363, 32, 24, Math.PI * 1.5 - span / 2, span, Math.PI / 2 + 0.08 - span / 2, span),
+        mat,
+      );
+      head.add(patch);
+      this.facePatch = patch;
+    };
+    img.onerror = () => { if (token === this.photoToken) for (const m of this.faceParts) m.visible = true; };
+    img.src = this.photoUrl;
   }
 
   buildHair(head, style, m) {
@@ -212,21 +295,25 @@ export class Avatar {
     }
   }
 
-  setLabel(name, status) {
+  /** flags: { mic, cam, screen, rec, vehicle } → ikon di papan nama. */
+  setLabel(name, status, flags = this.flags) {
     this.name = name;
     this.status = status;
+    this.flags = { ...flags };
     if (this.label) {
       this.root.remove(this.label);
       this.label.material.map.dispose();
       this.label.material.dispose();
     }
     const dot = { available: '●', busy: '●', dnd: '⛔' }[status] || '●';
-    const t = textTexture(`${dot} ${name}`, { font: '700 44px Segoe UI, system-ui, sans-serif', bg: 'rgba(29,20,17,.82)', color: '#f7ecd9', pad: 18, radius: 30 });
+    const f = this.flags;
+    const icons = [f.mic ? '🎙️' : '🔇', f.cam ? '📷' : '', f.screen ? '🖥️' : '', f.rec ? '🔴REC' : ''].filter(Boolean).join(' ');
+    const t = textTexture(`${dot} ${name}  ${icons}`, { font: '700 44px Segoe UI, system-ui, sans-serif', bg: 'rgba(29,20,17,.82)', color: '#f7ecd9', pad: 18, radius: 30 });
     // warnai titik status dengan menggambar ulang
     const img = t.image;
     const g = img.getContext('2d');
     g.font = '700 44px Segoe UI, system-ui, sans-serif';
-    const fullW = g.measureText(`${dot} ${name}`).width;
+    const fullW = g.measureText(`${dot} ${name}  ${icons}`).width;
     const x0 = img.width / 2 - fullW / 2;
     g.fillStyle = STATUS_COLOR[status] || '#7bd389';
     g.textBaseline = 'middle';
@@ -236,14 +323,51 @@ export class Avatar {
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true }));
     const hgt = 0.3;
     sp.scale.set(hgt * t.userData.aspect, hgt, 1);
-    sp.position.y = 2.05;
+    sp.position.y = 2.05 + (this.labelLift || 0);
     sp.renderOrder = 10;
     this.label = sp;
     this.root.add(sp);
   }
 
+  setFlags(flags) {
+    const nf = { ...this.flags, ...flags };
+    if (JSON.stringify(nf) === JSON.stringify(this.flags)) return;
+    this.setLabel(this.name, this.status, nf);
+  }
+
+  /** pose: 'stand' | 'sit' | 'bike' | 'car'. */
+  setPose(pose, { seatH = 0.46 } = {}) {
+    this.pose = pose;
+    this.seatH = seatH;
+    if (pose !== 'stand') this.dancing = false;
+  }
+
   wave(now) {
     this.waveUntil = now + 2.2;
+  }
+
+  gesture(kind, now) {
+    const dur = GESTURE_DUR[kind];
+    if (!dur) return;
+    this.gest = { kind, t0: now, dur };
+    this.dancing = false;
+    if (kind === 'celebrate') this.spawnConfetti();
+  }
+
+  get busy() {
+    return !!this.gest;
+  }
+
+  spawnConfetti() {
+    for (let i = 0; i < 46; i++) {
+      const m = new THREE.Mesh(geo.confetti, CONFETTI_MATS[i % CONFETTI_MATS.length]);
+      const a = Math.random() * Math.PI * 2;
+      const sp = 0.6 + Math.random() * 1.4;
+      m.position.set(0, 2.0 + Math.random() * 0.3, 0);
+      m.rotation.set(Math.random() * 6, Math.random() * 6, Math.random() * 6);
+      this.root.add(m);
+      this.confetti.push({ m, vx: Math.cos(a) * sp, vz: Math.sin(a) * sp, vy: 2.2 + Math.random() * 1.8, spin: (Math.random() - 0.5) * 14, life: 0, dur: 1.7 + Math.random() * 0.6 });
+    }
   }
 
   emote(emoji) {
@@ -270,25 +394,54 @@ export class Avatar {
   update(dt, now, speed) {
     this.speed += (speed - this.speed) * Math.min(1, dt * 10);
     const s = this.speed;
-    const moving = s > 0.15;
+    const moving = s > 0.15 && this.pose === 'stand';
     const B = this.body;
+    const [L, R] = this.arms;
     if (moving && this.dancing) this.dancing = false;
 
     // reset pose dasar
-    B.position.y = 0;
+    B.position.set(0, 0, 0);
     B.rotation.set(0, 0, 0);
     this.head.rotation.set(0, 0, 0);
+    this.thumb.visible = false;
+    let lift = 0;
 
-    if (moving) {
+    if (this.pose === 'sit') {
+      // Pinggul di atas dudukan, paha ke depan, tangan di pangkuan.
+      B.position.y = this.seatH - 0.4;
+      lift = B.position.y;
+      for (const l of this.legs) l.rotation.x = 1.35;
+      L.rotation.set(0.55, 0, -0.05);
+      R.rotation.set(0.55, 0, 0.05);
+      B.position.y += Math.sin(now * 2) * 0.008;
+    } else if (this.pose === 'bike') {
+      B.position.y = 0.38;
+      B.position.z = 0.04;
+      lift = 0.38;
+      B.rotation.x = -0.2;
+      const ph = this.pedal;
+      this.legs[0].rotation.x = 0.95 + Math.sin(ph) * 0.45;
+      this.legs[1].rotation.x = 0.95 - Math.sin(ph) * 0.45;
+      L.rotation.set(1.2, 0, 0.08);
+      R.rotation.set(1.2, 0, -0.08);
+    } else if (this.pose === 'car') {
+      B.position.y = 0.08;
+      B.position.z = 0.15;
+      lift = 0.08;
+      for (const l of this.legs) l.rotation.x = Math.PI / 2;
+      const steer = Math.sin(now * 1.7) * 0.06;
+      L.rotation.set(1.25, 0, 0.32 + steer);
+      R.rotation.set(1.25, 0, -0.32 + steer);
+    } else if (moving) {
       this.walkPhase += dt * (4 + s * 2.2);
       const amp = Math.min(0.9, 0.35 + s * 0.12);
       const sw = Math.sin(this.walkPhase) * amp;
       this.legs[0].rotation.x = sw;
       this.legs[1].rotation.x = -sw;
-      this.arms[0].rotation.x = -sw * 0.8;
-      this.arms[1].rotation.x = sw * 0.8;
-      this.arms[0].rotation.z = -0.12;
-      this.arms[1].rotation.z = 0.12;
+      L.rotation.x = -sw * 0.8;
+      R.rotation.x = sw * 0.8;
+      L.rotation.z = -0.12;
+      R.rotation.z = 0.12;
       B.position.y = Math.abs(Math.sin(this.walkPhase)) * 0.05;
       B.rotation.x = -Math.min(0.15, s * 0.025);
     } else if (this.dancing) {
@@ -297,8 +450,8 @@ export class Avatar {
       B.rotation.y = Math.sin(t * 0.5) * 0.4;
       B.position.y = Math.abs(Math.sin(t)) * 0.09;
       this.head.rotation.z = Math.sin(t + 1) * 0.15;
-      this.arms[0].rotation.set(0, 0, -2.4 + Math.sin(t) * 0.5);
-      this.arms[1].rotation.set(0, 0, 2.4 + Math.sin(t + Math.PI) * 0.5);
+      L.rotation.set(0, 0, -2.4 + Math.sin(t) * 0.5);
+      R.rotation.set(0, 0, 2.4 + Math.sin(t + Math.PI) * 0.5);
       this.legs[0].rotation.x = Math.max(0, Math.sin(t)) * 0.4;
       this.legs[1].rotation.x = Math.max(0, -Math.sin(t)) * 0.4;
       this.noteTimer -= dt;
@@ -308,16 +461,21 @@ export class Avatar {
       const br = Math.sin(now * 2) * 0.012;
       B.position.y = br;
       for (const l of this.legs) l.rotation.x *= 0.8;
-      this.arms[0].rotation.set(this.arms[0].rotation.x * 0.8, 0, -0.12);
-      this.arms[1].rotation.set(this.arms[1].rotation.x * 0.8, 0, 0.12);
+      L.rotation.set(L.rotation.x * 0.8, 0, -0.12);
+      R.rotation.set(R.rotation.x * 0.8, 0, 0.12);
     }
 
     // wave menimpa lengan kanan
-    if (now < this.waveUntil) {
+    if (now < this.waveUntil && this.pose !== 'bike' && this.pose !== 'car') {
       const t = now * 12;
-      this.arms[1].rotation.set(0, 0, 2.7 + Math.sin(t) * 0.35);
+      R.rotation.set(0, 0, 2.7 + Math.sin(t) * 0.35);
       this.head.rotation.z = Math.sin(t * 0.5) * 0.06;
     }
+
+    if (this.gest) this.applyGesture(now, lift);
+
+    if (this.label) this.label.position.y = 2.05 + Math.max(0, lift);
+    this.labelLift = Math.max(0, lift);
 
     // efek melayang
     for (let i = this.effects.length - 1; i >= 0; i--) {
@@ -333,13 +491,110 @@ export class Avatar {
         this.effects.splice(i, 1);
       }
     }
+    // confetti
+    for (let i = this.confetti.length - 1; i >= 0; i--) {
+      const c = this.confetti[i];
+      c.life += dt;
+      c.vy -= 4.5 * dt;
+      c.vx *= 1 - dt * 0.8;
+      c.vz *= 1 - dt * 0.8;
+      c.m.position.x += c.vx * dt;
+      c.m.position.y = Math.max(0.02, c.m.position.y + c.vy * dt);
+      c.m.position.z += c.vz * dt;
+      c.m.rotation.x += c.spin * dt;
+      c.m.rotation.y += c.spin * 0.7 * dt;
+      const k = c.life / c.dur;
+      c.m.scale.setScalar(k > 0.75 ? Math.max(0.01, (1 - k) * 4) : 1);
+      if (c.life >= c.dur) {
+        this.root.remove(c.m);
+        this.confetti.splice(i, 1);
+      }
+    }
+  }
+
+  /** Timpa pose dasar dengan gerakan yang sedang berjalan. */
+  applyGesture(now, lift) {
+    const g = this.gest;
+    const t = now - g.t0;
+    const k = t / g.dur;
+    if (k >= 1) { this.gest = null; return; }
+    const B = this.body;
+    const [L, R] = this.arms;
+    const env = Math.min(1, k / 0.15, (1 - k) / 0.15); // masuk/keluar halus
+    const mix = (obj, x, y, z) => {
+      obj.rotation.x += (x - obj.rotation.x) * env;
+      obj.rotation.y += (y - obj.rotation.y) * env;
+      obj.rotation.z += (z - obj.rotation.z) * env;
+    };
+    switch (g.kind) {
+      case 'thumbs': {
+        mix(R, 1.85 + Math.sin(t * 9) * 0.06 * env, 0, 0.18);
+        this.thumb.visible = env > 0.5;
+        this.thumb.position.set(0, -0.36 - 0.03, -0.07);
+        this.thumb.rotation.set(-1.85, 0, 0);
+        this.head.rotation.x = Math.sin(t * 6) * 0.08 * env;
+        break;
+      }
+      case 'clap': {
+        const c = 0.55 + 0.28 * (0.5 + 0.5 * Math.sin(t * 17));
+        mix(L, 1.3, 0, c);
+        mix(R, 1.3, 0, -c);
+        break;
+      }
+      case 'salute': {
+        const snap = k < 0.25 ? 0 : Math.sin(Math.min(1, (k - 0.25) / 0.1) * Math.PI) * 0.08;
+        mix(R, 2.75, 0, 0.32 + snap);
+        this.head.rotation.x = -0.06 * env;
+        B.rotation.x += -0.03 * env;
+        break;
+      }
+      case 'celebrate': {
+        const hop = Math.abs(Math.sin(k * Math.PI * 2)) * 0.36;
+        if (this.pose === 'stand') {
+          B.position.y = Math.max(B.position.y, hop);
+          for (const l of this.legs) l.rotation.x = hop * 1.1;
+        }
+        mix(L, 0, 0, -2.65 + Math.sin(t * 14) * 0.18);
+        mix(R, 0, 0, 2.65 - Math.sin(t * 14) * 0.18);
+        this.head.rotation.x = -0.15 * env;
+        break;
+      }
+      case 'backflip': {
+        if (k < 0.14) {
+          B.position.y = -0.08 * ease(k / 0.14);
+          L.rotation.set(-0.6, 0, -0.2);
+          R.rotation.set(-0.6, 0, 0.2);
+        } else if (k < 0.86) {
+          const u = (k - 0.14) / 0.72;
+          const th = Math.PI * 2 * ease(u);
+          const jump = 0.95 * Math.sin(Math.PI * u);
+          const c = 0.8; // putar di sekitar tengah badan, bukan di kaki
+          B.rotation.x = th;
+          B.position.y = jump + c - c * Math.cos(th);
+          B.position.z = -c * Math.sin(th);
+          const tuck = Math.sin(Math.PI * u);
+          for (const l of this.legs) l.rotation.x = 1.3 * tuck;
+          L.rotation.set(1.1 * tuck, 0, -0.2);
+          R.rotation.set(1.1 * tuck, 0, 0.2);
+        } else {
+          B.position.y = -0.06 * Math.sin(Math.PI * ((k - 0.86) / 0.14));
+        }
+        break;
+      }
+      default:
+        break;
+    }
+    void lift;
   }
 
   dispose() {
+    for (const c of this.confetti) this.root.remove(c.m);
+    this.confetti = [];
+    this.photoToken = (this.photoToken || 0) + 1;
     this.root.traverse((o) => {
       if (o.material) {
         if (o.material.map) o.material.map.dispose();
-        if (o.material !== shadowMat) o.material.dispose();
+        if (o.material !== shadowMat && !CONFETTI_MATS.includes(o.material)) o.material.dispose();
       }
     });
   }

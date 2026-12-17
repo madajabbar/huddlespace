@@ -1,5 +1,7 @@
 # Runtime & build
 /data/
+# Data runtime bila server pernah dijalankan dari folder backend/ (jangan di-commit)
+/backend/data/
 /backend/target/
 /frontend/node_modules/
 /frontend/dist/

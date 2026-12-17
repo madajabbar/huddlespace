@@ -12,10 +12,16 @@ use std::{
 use crate::{
     avatar::Avatar,
     db::{Db, now_secs},
-    protocol::{ClaimView, ClientMsg, PlayerView, ServerMsg},
+    protocol::{ClaimView, ClientMsg, LockView, PlayerView, ServerMsg, VehicleView},
     space::{self, Link, Placement, PlayerId, Space},
-    world::{Rect, World, WorldDef, ZoneKind},
+    world::{Rect, World, WorldDef, Zone, ZoneKind},
 };
+
+mod media;
+mod motion;
+mod rooms;
+#[cfg(test)]
+mod testkit;
 
 pub type Outbox = Vec<(PlayerId, ServerMsg)>;
 
@@ -38,6 +44,8 @@ pub struct JoinInfo {
     pub name: String,
     pub avatar: Avatar,
     pub is_admin: bool,
+    /// Nama file foto wajah (di data/photos), bila ada.
+    pub photo: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -57,6 +65,18 @@ struct Player {
     chat_times: VecDeque<Instant>,
     last_gesture: Option<Instant>,
     last_knock: Option<Instant>,
+    // ---- Tahap 2 ----
+    mic: bool,
+    cam: bool,
+    screen: bool,
+    screen_stream: Option<String>,
+    recording: bool,
+    /// Space saat mulai berbagi layar/merekam; pindah space → berhenti otomatis.
+    media_space: Option<Space>,
+    seat: Option<String>,
+    vehicle: Option<String>,
+    /// Animasi gerakan (backflip, tepuk tangan, ...) berjalan sampai waktu ini.
+    busy_until: Option<Instant>,
 }
 
 impl Player {
@@ -72,6 +92,14 @@ impl Player {
             moving: self.moving,
             dancing: self.dancing,
             is_admin: self.info.is_admin,
+            mic: self.mic,
+            cam: self.cam,
+            screen: self.screen,
+            recording: self.recording,
+            screen_stream: self.screen_stream.clone(),
+            photo: self.info.photo.clone(),
+            seat: self.seat.clone(),
+            vehicle: self.vehicle.clone(),
         }
     }
 }
@@ -99,6 +127,9 @@ pub struct Hub {
     links: BTreeSet<Link>,
     claims: BTreeMap<String, Claim>,
     spawn_counter: u64,
+    /// Ruangan terkunci: id ruangan → siapa yang mengunci.
+    locks: BTreeMap<String, rooms::Lock>,
+    vehicles: BTreeMap<String, motion::Vehicle>,
 }
 
 fn parse_grid(s: &str) -> Option<(u32, u32)> {
@@ -131,6 +162,7 @@ impl Hub {
             })
             .collect();
         let world_json = Arc::new(serde_json::to_value(&*world).map_err(|e| e.to_string())?);
+        let vehicles = motion::vehicles_from(&world);
         Ok(Hub {
             def,
             world,
@@ -140,6 +172,8 @@ impl Hub {
             links: BTreeSet::new(),
             claims,
             spawn_counter: 0,
+            locks: BTreeMap::new(),
+            vehicles,
         })
     }
 
@@ -195,16 +229,27 @@ impl Hub {
             .map(|(d, _)| d.clone())
     }
 
-    /// Penghalang dinamis untuk pemain ini: meja tertutup milik orang lain yang
-    /// tidak sedang ia tempati. (Tahap 2: ditambah pintu terkunci.)
+    /// Penghalang dinamis untuk pemain ini (selain dinding & furnitur):
+    /// - meja tertutup milik orang lain yang tidak sedang ia tempati;
+    /// - pintu ruangan terkunci, bagi yang di luar ruangan itu;
+    /// - saat berkendara: semua pintu ruangan dan zona meja selain mejanya sendiri.
+    ///
+    /// Penghalang yang sudah menaungi posisinya sekarang diabaikan supaya tidak
+    /// ada yang terkurung.
     fn extra_solids(&self, id: PlayerId, at: (f64, f64)) -> Vec<Rect> {
-        self.claims
+        let mut out: Vec<Rect> = self
+            .claims
             .iter()
             .filter(|(_, c)| c.closed && c.owner != id)
             .filter_map(|(desk, _)| self.world.zone(desk))
             .map(|z| z.rect)
             .filter(|r| !r.contains(at.0, at.1))
-            .collect()
+            .collect();
+        out.extend(self.locked_doors_for(at));
+        if self.players.get(&id).is_some_and(|p| p.vehicle.is_some()) {
+            out.extend(self.vehicle_barriers(id, at));
+        }
+        out
     }
 
     fn spawn_point(&mut self) -> (f64, f64) {
@@ -250,6 +295,15 @@ impl Hub {
             chat_times: VecDeque::new(),
             last_gesture: None,
             last_knock: None,
+            mic: false,
+            cam: false,
+            screen: false,
+            screen_stream: None,
+            recording: false,
+            media_space: None,
+            seat: None,
+            vehicle: None,
+            busy_until: None,
         };
         let view = player.view();
         self.players.insert(id, player);
@@ -261,6 +315,8 @@ impl Hub {
                 players: self.players.values().map(Player::view).collect(),
                 claims: self.claim_views(),
                 world: self.world_json.clone(),
+                locks: self.lock_views(),
+                vehicles: self.vehicle_views(),
             },
         ));
         out.extend(self.recompute());
@@ -268,12 +324,30 @@ impl Hub {
     }
 
     pub fn leave(&mut self, id: PlayerId) -> Outbox {
-        if self.players.remove(&id).is_none() {
+        let Some(p) = self.players.remove(&id) else {
             return vec![];
-        }
+        };
         let mut out = self.broadcast(ServerMsg::Leave { id }, None);
+        // Kendaraan yang ditinggal tetap terparkir di posisi terakhirnya.
+        if p.vehicle.is_some() {
+            out.extend(self.vehicles_msg());
+        }
+        if p.recording {
+            let _ = self.db.audit(Some(id), "record_stop", "keluar");
+        }
         out.extend(self.recompute());
         out
+    }
+
+    /// Foto wajah diganti/dihapus lewat REST; kabari semua klien.
+    pub fn set_photo(&mut self, id: PlayerId, photo: Option<String>) -> Outbox {
+        match self.players.get_mut(&id) {
+            Some(p) => {
+                p.info.photo = photo.clone();
+                self.broadcast(ServerMsg::Photo { id, photo }, None)
+            }
+            None => vec![],
+        }
     }
 
     pub fn set_avatar(&mut self, id: PlayerId, avatar: Avatar) -> Outbox {
@@ -286,8 +360,18 @@ impl Hub {
         }
     }
 
-    /// Hitung ulang space semua orang dan koneksi; kirim `Space` hanya ke yang berubah.
+    /// Hitung ulang space & koneksi, lalu terapkan akibatnya: berbagi layar /
+    /// rekaman berhenti bila presenter pindah space, dan ruangan terkunci yang
+    /// kosong dibuka otomatis.
     fn recompute(&mut self) -> Outbox {
+        let mut out = self.recompute_links();
+        out.extend(self.stop_media_on_space_change());
+        out.extend(self.release_empty_locks());
+        out
+    }
+
+    /// Hitung ulang space semua orang dan koneksi; kirim `Space` hanya ke yang berubah.
+    fn recompute_links(&mut self) -> Outbox {
         for p in self.players.values_mut() {
             p.space = space::space_at(&self.world, p.x, p.z);
         }
@@ -345,6 +429,9 @@ impl Hub {
                 if p.dancing == on {
                     return vec![];
                 }
+                if on && (p.seat.is_some() || p.vehicle.is_some()) {
+                    return err(id, "Berdiri dulu untuk berjoget.");
+                }
                 p.dancing = on;
                 self.broadcast(ServerMsg::Dance { id, on }, None)
             }
@@ -387,6 +474,17 @@ impl Hub {
                 ));
                 out
             }
+            ClientMsg::Rtc { to, data } => self.handle_rtc(id, to, data),
+            ClientMsg::Media { mic, cam } => self.handle_media(id, mic, cam),
+            ClientMsg::Share { on, stream } => self.handle_share(id, on, stream),
+            ClientMsg::Record { on } => self.handle_record(id, on),
+            ClientMsg::Lock { on } => self.handle_lock(id, on),
+            ClientMsg::AdminUnlock { room } => self.handle_admin_unlock(id, &room),
+            ClientMsg::Mount { vehicle } => self.handle_mount(id, &vehicle),
+            ClientMsg::Dismount => self.handle_dismount(id),
+            ClientMsg::Sit { seat } => self.handle_sit(id, &seat),
+            ClientMsg::Stand => self.handle_stand(id),
+            ClientMsg::Gesture { kind } => self.handle_gesture(id, &kind, now),
             ClientMsg::Ping => vec![(id, ServerMsg::Pong)],
         }
     }
@@ -416,9 +514,18 @@ impl Hub {
         let world = self.world.clone();
         let (px, pz) = self.position(id).unwrap();
         let extra = self.extra_solids(id, (px, pz));
+        let vehicle = self.players[&id].vehicle.clone();
+        let max_speed = match &vehicle {
+            Some(v) => self.vehicle_speed(v),
+            None => world.movement.run_speed,
+        };
         let p = self.players.get_mut(&id).unwrap();
         let reject = |p: &Player| vec![(id, ServerMsg::Correct { x: p.x, z: p.z })];
 
+        // Sedang duduk: harus berdiri (Stand) dulu.
+        if p.seat.is_some() {
+            return reject(p);
+        }
         if !world.in_bounds(x, z) || !ry.is_finite() {
             return reject(p);
         }
@@ -427,7 +534,7 @@ impl Hub {
             .as_secs_f64()
             .min(MAX_DT);
         let dist = ((x - p.x).powi(2) + (z - p.z).powi(2)).sqrt();
-        let allowed = world.movement.run_speed * dt * SPEED_TOLERANCE + DIST_SLACK;
+        let allowed = max_speed * dt * SPEED_TOLERANCE + DIST_SLACK;
         if dist > allowed {
             return reject(p);
         }
@@ -444,6 +551,11 @@ impl Hub {
         p.ry = ry;
         p.moving = moving;
         p.last_move_at = now;
+        if let Some(v) = vehicle.and_then(|v| self.vehicles.get_mut(&v)) {
+            v.x = x;
+            v.z = z;
+            v.ry = ry;
+        }
 
         let mut out: Outbox = Vec::new();
         if stop_dance {
@@ -594,6 +706,9 @@ impl Hub {
         }
         p.last_knock = Some(now);
         let name = p.info.name.clone();
+        if zone.kind == ZoneKind::Room {
+            return self.knock_room(id, &zone, name);
+        }
         // Tahap 1: ketuk meja (pemilik). Tahap 2 menambah ketuk pintu ruangan terkunci.
         let Some(claim) = self.claims.get(zone_id) else {
             return err(id, "meja ini tidak punya pemilik");
@@ -673,11 +788,12 @@ impl Hub {
             },
             None,
         );
+        out.extend(self.after_layout_change());
         // Pemain yang kini tertimpa meja baru dipindah ke titik spawn.
         let stuck: Vec<PlayerId> = self
             .players
             .values()
-            .filter(|p| self.world.is_blocked(p.x, p.z, &[]))
+            .filter(|p| p.seat.is_none() && self.world.is_blocked(p.x, p.z, &[]))
             .map(|p| p.info.id)
             .collect();
         for id in stuck {
@@ -724,117 +840,9 @@ pub fn by_recipient(out: &Outbox) -> HashMap<PlayerId, Vec<&ServerMsg>> {
 
 #[cfg(test)]
 mod tests {
+    use super::testkit::*;
     use super::*;
     use crate::world::desk_id;
-
-    struct T {
-        h: Hub,
-        t: Instant,
-        _dir: tempfile::TempDir,
-        db: Db,
-    }
-
-    /// Hub dengan DB sementara dan `n` pengguna (id 1..=n; id 1 admin).
-    fn setup(n: i64) -> T {
-        let dir = tempfile::tempdir().unwrap();
-        let db = Db::open(dir.path()).unwrap();
-        for i in 1..=n {
-            let u = db
-                .create_user(&format!("p{i}"), &format!("P{i}"), "h", "{}")
-                .unwrap();
-            assert_eq!(u.id, i);
-        }
-        let mut h = Hub::new(WorldDef::embedded(), db.clone()).unwrap();
-        let t = Instant::now();
-        for i in 1..=n {
-            h.join(
-                JoinInfo {
-                    id: i,
-                    name: format!("P{i}"),
-                    avatar: Avatar::default(),
-                    is_admin: i == 1,
-                },
-                t,
-            );
-        }
-        T {
-            h,
-            t,
-            _dir: dir,
-            db,
-        }
-    }
-
-    impl T {
-        fn send(&mut self, id: PlayerId, msg: ClientMsg) -> Outbox {
-            self.t += Duration::from_millis(400);
-            self.h.handle(id, msg, self.t)
-        }
-
-        /// Jalan sah dengan langkah kecil lewat titik-titik jalur. Panik bila ditolak.
-        fn walk(&mut self, id: PlayerId, path: &[(f64, f64)]) -> Outbox {
-            let (all, ok) = self.try_walk(id, path);
-            assert!(ok, "langkah ditolak, posisi {:?}", self.h.position(id));
-            all
-        }
-
-        /// Seperti `walk`, tapi berhenti saat ditolak; mengembalikan (outbox, berhasil).
-        fn try_walk(&mut self, id: PlayerId, path: &[(f64, f64)]) -> (Outbox, bool) {
-            let mut all = Vec::new();
-            for &(tx, tz) in path {
-                loop {
-                    let (x, z) = self.h.position(id).unwrap();
-                    let (dx, dz) = (tx - x, tz - z);
-                    let d = (dx * dx + dz * dz).sqrt();
-                    if d < 1e-9 {
-                        break;
-                    }
-                    let step = d.min(0.4);
-                    self.t += Duration::from_millis(100);
-                    let out = self.h.handle(
-                        id,
-                        ClientMsg::Move {
-                            x: x + dx / d * step,
-                            z: z + dz / d * step,
-                            ry: 0.0,
-                            moving: true,
-                            running: false,
-                        },
-                        self.t,
-                    );
-                    let rejected = out
-                        .iter()
-                        .any(|(to, m)| *to == id && matches!(m, ServerMsg::Correct { .. }));
-                    all.extend(out);
-                    if rejected {
-                        return (all, false);
-                    }
-                }
-            }
-            (all, true)
-        }
-    }
-
-    fn chat_recipients(out: &Outbox) -> BTreeSet<PlayerId> {
-        out.iter()
-            .filter(|(_, m)| matches!(m, ServerMsg::Chat { .. }))
-            .map(|(to, _)| *to)
-            .collect()
-    }
-
-    fn has_error(out: &Outbox, id: PlayerId) -> bool {
-        out.iter()
-            .any(|(to, m)| *to == id && matches!(m, ServerMsg::Error { .. }))
-    }
-
-    // Jalur umum. Spawn di area timur (54,20); lorong utara z≈11.8; lorong antar
-    // baris meja z≈18.2 (baris A: z 13.5..17.5, baris B: 19..23).
-    const TO_AISLE: &[(f64, f64)] = &[(48.0, 18.25)];
-    /// Masuk Meja A1 (x 13..18) dari lorong.
-    const TO_DESK_A1: &[(f64, f64)] = &[(48.0, 18.25), (13.6, 18.25), (13.6, 17.0)];
-    const TO_DESK_A1_B: &[(f64, f64)] = &[(48.0, 18.4), (17.5, 18.4), (17.5, 17.0)];
-    /// Masuk Ruang Meeting Besar lewat pintu (x 6..8, z 10).
-    const TO_MEETING: &[(f64, f64)] = &[(48.0, 18.25), (47.5, 11.8), (7.0, 11.8), (7.0, 8.5)];
 
     #[test]
     fn join_sends_welcome_and_notifies_others() {
@@ -845,6 +853,7 @@ mod tests {
                 name: "P2".into(),
                 avatar: Avatar::default(),
                 is_admin: false,
+                photo: None,
             },
             s.t,
         );

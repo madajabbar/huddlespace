@@ -42,7 +42,7 @@ export class Minimap {
     this.scale = (cssW * dpr) / world.bounds.w;
   }
 
-  draw({ players, myId, claims, peers }) {
+  draw({ players, myId, claims, peers, locks = [], vehicles = [] }) {
     if (!this.world || this.collapsed) return;
     const g = this.canvas.getContext('2d');
     const s = this.scale;
@@ -78,15 +78,29 @@ export class Minimap {
     for (const w of W.walls) g.fillRect(w.x * s, w.z * s, Math.max(w.w * s, 1.5), Math.max(w.d * s, 1.5));
     g.fillStyle = 'rgba(42,29,23,.55)';
     for (const f of W.furniture) if (f.collide) g.fillRect(f.x * s, f.z * s, f.w * s, f.d * s);
+    const locked = new Set(locks.map((l) => l.room));
     for (const d of W.doors) {
-      g.fillStyle = '#d6a54e';
+      g.fillStyle = locked.has(d.room) ? '#ef6461' : '#d6a54e';
       g.fillRect(d.rect.x * s, d.rect.z * s, Math.max(d.rect.w * s, 2), Math.max(d.rect.d * s, 2));
+    }
+    // kendaraan terparkir
+    for (const v of vehicles) {
+      if (v.driver != null) continue;
+      g.fillStyle = v.kind === 'car' ? '#ff7eb6' : '#7ec4cf';
+      const r = v.kind === 'car' ? s * 0.6 : s * 0.4;
+      g.fillRect(v.x * s - r, v.z * s - r, r * 2, r * 2);
     }
     // label ruangan
     g.font = `600 ${Math.round(s * 0.85)}px Segoe UI, sans-serif`;
     g.textAlign = 'center';
     g.fillStyle = 'rgba(247,236,217,.75)';
     for (const z of W.zones) if (z.kind === 'room') g.fillText(z.name.replace('Ruang ', ''), (z.rect.x + z.rect.w / 2) * s, (z.rect.z + z.rect.d / 2) * s);
+    // badge kunci di pintu ruangan terkunci
+    g.font = `${Math.round(s * 1.5)}px "Segoe UI Emoji", sans-serif`;
+    for (const d of W.doors) {
+      if (!locked.has(d.room)) continue;
+      g.fillText('🔒', (d.rect.x + d.rect.w / 2) * s, (d.rect.z + d.rect.d / 2) * s - s * 0.9);
+    }
     // orang
     for (const [id, p] of players) {
       const me = id === myId;

@@ -9,6 +9,28 @@ fn lan_ip() -> Option<std::net::IpAddr> {
     s.local_addr().ok().map(|a| a.ip())
 }
 
+/// Path di `.env` relatif terhadap folder kerja. Beri tahu di mana data &
+/// frontend dicari, dan peringatkan bila server tampaknya dijalankan dari
+/// folder `backend/` (data akan terpisah dan frontend tidak ditemukan).
+fn warn_paths(config: &Config) {
+    let abs = |p: &std::path::Path| std::path::absolute(p).unwrap_or_else(|_| p.to_path_buf());
+    tracing::info!("Folder data: {}", abs(&config.data_dir).display());
+    if !config.static_dir.join("index.html").exists() {
+        tracing::warn!(
+            "Frontend tidak ditemukan di {}.",
+            abs(&config.static_dir).display()
+        );
+        let from_backend = std::env::current_dir().ok().is_some_and(|d| {
+            d.ends_with("backend") && d.join("../frontend/dist/index.html").exists()
+        });
+        if from_backend {
+            tracing::warn!(
+                "Server tampaknya dijalankan dari folder backend/. Jalankan dari folder akar repo, mis.: cargo run --release --manifest-path backend/Cargo.toml"
+            );
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() {
     let _ = dotenvy::dotenv();
@@ -34,6 +56,7 @@ async fn main() {
             "GR_TLS_CERT/GR_TLS_KEY terisi, tetapi mode HTTPS baru tersedia di Tahap 4. Server berjalan di HTTP."
         );
     }
+    warn_paths(&config);
     let addr = SocketAddr::new(config.host, config.port);
     let state = match app::AppState::new(config.clone()) {
         Ok(s) => s,
@@ -55,7 +78,10 @@ async fn main() {
             tracing::info!("Dari komputer lain di LAN: http://{ip}:{}", config.port);
         }
     } else {
-        tracing::info!("Hanya bisa diakses dari {} (GR_HOST). Pakai 0.0.0.0 agar teman di LAN bisa masuk.", config.host);
+        tracing::info!(
+            "Hanya bisa diakses dari {} (GR_HOST). Pakai 0.0.0.0 agar teman di LAN bisa masuk.",
+            config.host
+        );
     }
     tracing::warn!(
         "Mode HTTP: mic/kamera/share screen hanya jalan di localhost. Untuk teman di LAN perlu HTTPS (Tahap 4)."

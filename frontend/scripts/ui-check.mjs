@@ -1,0 +1,186 @@
+// Cek runtime modul UI Tahap 2 tanpa browser: DOM tiruan minimal (elemen,
+// kelas, event klik + bubbling, selector sederhana) dan tiruan MediaRecorder /
+// AudioContext / captureStream. Yang dibuktikan: HUD, toolbar + menu gerakan,
+// strip media + panggung layar + badge REC, perekam (menggambar + mencampur
+// audio → Blob), panel orang (ikon media), minimap (kunci + kendaraan), panel
+// admin (buka paksa + log audit), dan pemotong foto (tolak tipe/ukuran, hasil
+// JPEG) berjalan tanpa error dan memanggil callback yang benar.
+//
+// Pakai: node frontend/scripts/ui-check.mjs <url-server> <kode-undangan>
+// (server dipakai untuk mengambil layout asli; membuat 1 akun uji "smk_ui…").
+
+import { Element, mkEvent, FakeTrack, FakeStream, counters } from './fake-dom.mjs';
+
+// ---------- uji ----------
+const BASE = process.argv[2] || 'http://localhost:8788';
+const INVITE = process.argv[3] || 'kode-lokal-uji';
+const realFetch = globalThis.fetch;
+const res = await realFetch(`${BASE}/api/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ username: 'smk_ui' + Math.random().toString(36).slice(2, 5), display_name: 'UI', password: 'password-uji-123', invite_code: INVITE }) });
+const cookie = res.headers.get('set-cookie').split(';')[0];
+const world = await (await realFetch(`${BASE}/api/world`, { headers: { Cookie: cookie } })).json();
+// fetch relatif ('/api/...') dari modul UI → server uji dengan sesi akun uji.
+globalThis.fetch = (url, opts = {}) => realFetch(url.startsWith('/') ? BASE + url : url, { ...opts, headers: { ...(opts.headers || {}), Cookie: cookie } });
+
+const { Hud } = await import('../src/ui/hud.js');
+const { Toolbar, GESTURES } = await import('../src/ui/toolbar.js');
+const { MediaUi } = await import('../src/ui/mediaUi.js');
+const { SpaceRecorder, canRecord } = await import('../src/recorder.js');
+const { Panel } = await import('../src/ui/panel.js');
+const { Minimap } = await import('../src/ui/minimap.js');
+const { openAdmin } = await import('../src/ui/admin.js');
+const { openPhotoCrop } = await import('../src/ui/photoCrop.js');
+
+let fail = 0;
+const ok = (c, label) => { console.log(`${c ? '  ✔' : '  ✘'} ${label}`); if (!c) fail++; };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const byText = (root, text) => {
+  const all = [root, ...root.querySelectorAll('button')].filter((b) => b.tagName === 'BUTTON');
+  return all.find((b) => b.textContent.includes(text)) || null;
+};
+const app = new Element('div');
+const stage = new Element('main');
+app.append(stage);
+document.body.append(app);
+
+console.log('HUD');
+const actions = [];
+const hud = new Hud(stage, { onAction: (a) => actions.push(a) });
+const ctxs = [
+  { kind: 'free', zoneName: 'Meja A1' }, { kind: 'mine', zoneName: 'Meja A2', closed: true },
+  { kind: 'other', zoneName: 'Meja A3', ownerName: 'Moona', closed: false, isAdmin: true },
+  { kind: 'closed-out', zoneName: 'Meja B1', ownerName: 'Moona' }, { kind: 'room', zoneName: 'Ruang Meeting Besar', locked: true, byName: 'Mada' },
+  { kind: 'locked-out', zoneName: 'Bilik Fokus 1', byName: 'Moona', isAdmin: true }, { kind: 'seated' }, { kind: 'driving', vehicle: 'car' },
+  { kind: 'vehicle', vehicle: 'bike' }, { kind: 'vehicle-busy', vehicle: 'car', byName: 'Moona' }, { kind: 'seat', label: 'beanbag' },
+];
+hud.setAction(ctxs);
+for (const [text, act] of [['Claim', 'claim'], ['Buka untuk tamu', 'open'], ['Admin: lepas', 'admin-release'], ['Ketuk pintu', 'knock-room'], ['Buka kunci', 'lock'], ['buka paksa', 'admin-unlock'], ['Berdiri', 'interact'], ['Turun', 'interact'], ['Naik sepeda', 'interact'], ['Duduk di beanbag', 'interact']]) {
+  const b = byText(hud.action, text);
+  actions.length = 0;
+  if (b) b.click();
+  ok(b && actions[0] === act, `kartu aksi "${text}" → ${act}`);
+}
+const t = hud.toast('🚪 Moona mengetuk Ruang Meeting Besar', { type: 'knock', actions: [['Buka kunci', () => actions.push('unlock-toast')]] });
+byText(t, 'Buka kunci').click();
+ok(actions.includes('unlock-toast') && !t.parentNode, 'toast ketukan: tombol "Buka kunci" bekerja lalu toast hilang');
+
+console.log('\nToolbar');
+const calls = [];
+const rec = (name) => (...a) => calls.push([name, ...a]);
+const tb = new Toolbar(stage, {
+  emotes: world.emotes, isAdmin: true, focusScene: () => {},
+  on: Object.fromEntries(['mic', 'cam', 'share', 'record', 'lock', 'gesture', 'wave', 'emote', 'dance', 'status', 'avatar', 'admin', 'logout'].map((k) => [k, rec(k)])),
+});
+for (const [label, name] of [['Mic', 'mic'], ['Kamera', 'cam'], ['Share', 'share'], ['Record', 'record'], ['Kunci', 'lock']]) {
+  calls.length = 0;
+  const b = tb.wrap.querySelectorAll('button').find((bb) => bb.querySelector('.lbl') && bb.querySelector('.lbl').textContent === label);
+  if (b) b.click();
+  ok(b && calls[0] && calls[0][0] === name, `tombol ${label} → on.${name}()`);
+}
+tb.toggleEmotes();
+const kinds = [];
+for (const g of tb.wrap.querySelectorAll('.gesture')) { calls.length = 0; g.click(); if (calls[0]) kinds.push(calls[0][0] === 'gesture' ? calls[0][1] : calls[0][0]); }
+ok(['thumbs', 'clap', 'salute', 'celebrate', 'backflip', 'wave', 'dance'].every((k) => kinds.includes(k)), `menu Emote berisi gerakan: ${kinds.join(', ')}`);
+ok(GESTURES.length >= 5, 'GESTURES diekspor untuk shortcut');
+tb.setMedia({ mic: true, cam: false, screen: true, rec: true, recSecs: 75 });
+const recBtn = tb.wrap.querySelectorAll('button').find((bb) => bb.classList.contains('rec'));
+ok(recBtn && recBtn.querySelector('.lbl').textContent === '01:15', 'tombol Record menampilkan durasi 01:15 saat merekam');
+tb.setLock({ available: true, locked: true });
+ok(tb.lockBtn.querySelector('.lbl').textContent === 'Buka' && !tb.lockBtn.disabled, 'tombol Kunci → "Buka" saat ruangan terkunci');
+tb.setLock({ available: false, locked: false });
+ok(tb.lockBtn.disabled, 'tombol Kunci nonaktif di luar ruangan berpintu');
+tb.setStatus('dnd');
+tb.setDancing(true);
+
+console.log('\nMedia UI + perekam');
+const mcalls = [];
+const mui = new MediaUi(stage, { onStopShare: () => mcalls.push('stopShare'), onStopRecord: () => mcalls.push('stopRecord'), onResumeAudio: () => mcalls.push('resume'), focusScene: () => {} });
+const camB = new FakeStream([new FakeTrack('audio'), new FakeTrack('video')]);
+const scrB = new FakeStream([new FakeTrack('video'), new FakeTrack('audio')]);
+const myCam = new FakeTrack('video');
+const state = (over = {}) => ({
+  me: { id: 1, name: 'Mada', mic: true, camTrack: myCam, screen: null, recordingSecs: 5, ...over.me },
+  peers: over.peers || [
+    { id: 2, name: 'Moona', mic: false, cam: true, screen: true, recording: true, main: camB, screenStream: scrB, conn: 'connected' },
+    { id: 3, name: 'Budi', mic: true, cam: false, screen: false, recording: false, main: null, screenStream: null, conn: 'connecting' },
+  ],
+  audioBlocked: over.audioBlocked ?? true,
+});
+mui.render(state());
+const tiles = mui.strip.querySelectorAll('.tile');
+ok(tiles.length === 3 && tiles.filter((x) => x.classList.contains('cam')).length === 2, 'strip: 3 peserta, 2 dengan video kamera (kamu + Moona)');
+ok(tiles.some((x) => x.textContent.includes('🔇 Moona')) && tiles.some((x) => x.classList.contains('pending')), 'ikon mute terlihat; peer yang masih menyambung ditandai');
+ok(!mui.stageEl.classList.contains('hidden') && mui.stageTitle.textContent.includes('Moona') && mui.stageVideo.srcObject.getVideoTracks()[0] === scrB.getVideoTracks()[0], 'panggung besar menampilkan layar Moona');
+ok(mui.stageStop.classList.contains('hidden'), 'tombol "Berhenti berbagi" hanya untuk presenter');
+const badges = mui.rec.querySelectorAll('.rec-badge');
+ok(badges.length === 2 && badges[1].textContent.includes('Moona sedang merekam'), 'badge REC: kamu + Moona');
+const stopBtn = byText(mui.rec, 'Berhenti & simpan');
+mui.render(state({ me: { recordingSecs: 6 } }));
+ok(byText(mui.rec, 'Berhenti & simpan') === stopBtn && mui.rec.textContent.includes('REC 00:06'), 'timer REC berjalan tanpa membangun ulang tombol');
+stopBtn.click();
+ok(mcalls.includes('stopRecord'), 'tombol "Berhenti & simpan" memanggil onStopRecord');
+ok(!mui.audioBtn.classList.contains('hidden'), 'tombol "aktifkan suara" muncul bila autoplay diblokir');
+mui.render(state({ me: { screen: new FakeStream([new FakeTrack('video')]) } }));
+ok(mui.stageTabs.querySelectorAll('button').length === 2, 'dua presenter berdekatan (area terbuka) → tab pilihan layar');
+mui.stageMin.click();
+ok(mui.stageEl.classList.contains('mini'), 'panggung bisa diperkecil');
+const scene = mui.recordingScene('Ruang Meeting Besar');
+ok(scene.screen && scene.cams.length === 3, 'recordingScene: layar + 3 kartu peserta');
+mui.render(state({ peers: [], me: { camTrack: null, recordingSecs: null }, audioBlocked: false }));
+ok(mui.stageEl.classList.contains('hidden') && mui.strip.classList.contains('hidden') && !mui.rec.children.length, 'tanpa peer & media: strip, panggung, REC tersembunyi');
+
+ok(canRecord(), 'canRecord() dengan MediaRecorder + captureStream + AudioContext');
+let liveAudio = [new FakeTrack('audio'), new FakeTrack('audio')];
+const sr = new SpaceRecorder({ scene: () => mui.recordingScene('Ruang Meeting Besar'), audioTracks: () => liveAudio });
+mui.render(state());
+sr.start();
+await sleep(250);
+liveAudio = [liveAudio[0], new FakeTrack('audio')]; // satu orang keluar, satu masuk
+sr.syncAudio();
+ok(counters.sources === 3 && counters.disconnected === 1, `perekam mencampur audio & menyesuaikan saat peserta berganti (sumber ${counters.sources}, lepas ${counters.disconnected})`);
+ok(counters.drawImages > 0, `perekam menggambar video ke kanvas 1280×720 (${counters.drawImages} drawImage)`);
+const blob = await sr.stop();
+ok(blob.size > 0 && blob.type === 'video/webm', `stop() → Blob ${blob.type} ${blob.size} byte`);
+
+console.log('\nPanel, minimap, admin');
+const panel = new Panel(app, { onSend: () => {}, onToggle: () => {}, focusScene: () => {} });
+panel.setPeople([{ id: 2, name: 'Moona', status: 'busy', avatar: {}, isAdmin: false, where: 'Lounge', connected: true, isMe: false, desk: 'Meja A1', media: '🎙️📷🔴' }]);
+ok(app.textContent.includes('🎙️📷🔴'), 'daftar orang menampilkan ikon mic/kamera/REC');
+const mm = new Minimap(stage, { onClick: () => {} });
+mm.setWorld(world);
+mm.draw({ players: new Map(), myId: 1, claims: [], peers: new Set(), locks: [{ room: 'meeting-besar', by: 2, by_name: 'Moona' }], vehicles: world.vehicles.map((v) => ({ ...v, driver: null })) });
+ok(true, 'minimap menggambar badge kunci + kendaraan tanpa error');
+const unlocked = [];
+openAdmin({ world, claims: [], locks: [{ room: 'meeting-besar', by: 2, by_name: 'Moona' }], onRelease: () => {}, onUnlock: (r) => unlocked.push(r), toast: () => {} });
+await sleep(300);
+const adm = document.body.children[document.body.children.length - 1];
+const force = byText(adm, 'Buka paksa');
+if (force) force.click();
+ok(unlocked[0] === 'meeting-besar', 'admin: "Buka paksa" mengirim admin_unlock untuk ruangan itu');
+// Akun uji bukan admin: server menolak /api/admin/audit (403) dan panel menampilkannya
+// tanpa crash. Isi log untuk admin diuji di tes integrasi Rust.
+ok(adm.textContent.includes('Log audit terbaru') && /Gagal memuat log/.test(adm.textContent), 'admin: bagian log audit tampil; penolakan server (non-admin) ditampilkan tanpa crash');
+adm.remove();
+
+console.log('\nPemotong foto');
+let err = null;
+try { openPhotoCrop(new File([new Uint8Array(10)], 'x.gif', { type: 'image/gif' }), { onDone() {} }); } catch (e) { err = e.message; }
+ok(err && /JPG atau PNG/.test(err), 'tipe selain JPG/PNG ditolak');
+err = null;
+try { openPhotoCrop({ type: 'image/png', size: 16 * 1024 * 1024 }, { onDone() {} }); } catch (e) { err = e.message; }
+ok(err && /terlalu besar/.test(err), 'file > 15 MB ditolak sebelum diproses');
+let out = null;
+openPhotoCrop(new File([new Uint8Array(2000)], 'wajah.jpg', { type: 'image/jpeg' }), { onDone: (b) => { out = b; } });
+await sleep(20);
+const crop = document.body.children[document.body.children.length - 1];
+const cv = crop.querySelector('canvas');
+cv.dispatchEvent(mkEvent('pointerdown', { clientX: 10, clientY: 10, pointerId: 1 }));
+cv.dispatchEvent(mkEvent('pointermove', { clientX: 40, clientY: 25 }));
+cv.dispatchEvent(mkEvent('pointerup'));
+cv.dispatchEvent(mkEvent('wheel', { deltaY: -100 }));
+byText(crop, 'Pakai foto ini').click();
+await sleep(20);
+ok(out && out.type === 'image/jpeg' && !crop.parentNode, 'geser + zoom + "Pakai foto ini" → JPEG hasil kompres, modal tertutup');
+
+console.log(fail ? `\nGAGAL: ${fail}` : '\nSEMUA PEMERIKSAAN UI LOLOS');
+process.exit(fail ? 1 : 0);

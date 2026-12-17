@@ -1,36 +1,54 @@
-// Toolbar bawah: Mic/Kamera/Share/Record (Tahap 2), Wave, Emote, Joget, Status,
-// Avatar, Admin, Keluar. Setelah diklik, fokus keyboard kembali ke scene.
+// Toolbar bawah: Mic, Kamera, Share, Record, Kunci, Wave, Emote (gerakan +
+// emoji), Joget, Status, Avatar, Admin, Keluar. Setelah diklik, fokus
+// keyboard kembali ke scene.
 import { h, STATUS_LABEL } from '../util.js';
+
+export const GESTURES = [
+  ['thumbs', '👍', 'Jempol', '1'],
+  ['clap', '👏', 'Tepuk tangan', '2'],
+  ['salute', '🫡', 'Hormat', '3'],
+  ['celebrate', '🎉', 'Selebrasi', 'X'],
+  ['backflip', '🤸', 'Backflip', 'F'],
+];
 
 export class Toolbar {
   constructor(stage, { emotes, isAdmin, on, focusScene }) {
     this.on = on;
     this.focusScene = focusScene;
-    const tool = (ico, label, act, { key, soon, cls = '' } = {}) => {
-      const b = h('button', { class: `tool ${cls}`, title: soon ? `${label} — hadir di Tahap 2` : label + (key ? ` (${key})` : '') },
+    const tool = (ico, label, act, { key, cls = '', title } = {}) => {
+      const b = h('button', { class: `tool ${cls}`, title: title || label + (key ? ` (${key})` : '') },
         key ? h('kbd', {}, key) : null,
-        soon ? h('span', { class: 'soon' }, 'T2') : null,
-        h('span', { class: 'ico' }, ico), h('span', {}, label));
+        h('span', { class: 'ico' }, ico), h('span', { class: 'lbl' }, label));
       b.addEventListener('click', (e) => { e.stopPropagation(); act(b); this.focusScene(); });
       return b;
     };
-    const soon = () => on.soon();
+    this.micBtn = tool('🎙️', 'Mic', () => on.mic(), { key: 'M', cls: 'off', title: 'Mic (M) — hanya terdengar oleh orang di space yang sama' });
+    this.camBtn = tool('📷', 'Kamera', () => on.cam(), { key: 'V', cls: 'off', title: 'Kamera (V) — hanya terlihat oleh orang di space yang sama' });
+    this.shareBtn = tool('🖥️', 'Share', () => on.share(), { cls: 'off', title: 'Bagikan layar ke space ini (satu presenter per space)' });
+    this.recBtn = tool('⏺️', 'Record', () => on.record(), { cls: 'off', title: 'Rekam space ini (WebM, tersimpan di komputermu; semua di space melihat tanda REC)' });
+    this.lockBtn = tool('🔓', 'Kunci', () => on.lock(), { key: 'L', cls: 'off', title: 'Kunci/buka ruangan tempatmu berada (L)' });
     this.danceBtn = tool('🕺', 'Joget', () => on.dance(), { key: 'Z' });
     this.statusBtn = tool('🟢', 'Status', (b) => this.toggleMenu(this.statusMenu, b));
-    this.emoteBtn = tool('😊', 'Emote', (b) => this.toggleMenu(this.emoteMenu, b), { key: 'E' });
+    this.emoteBtn = tool('😊', 'Emote', (b) => this.toggleMenu(this.emoteMenu, b), { key: 'Q' });
 
+    const close = (fn) => (ev) => { ev.stopPropagation(); fn(); this.closeMenus(); this.focusScene(); };
     this.emoteMenu = h('div', { class: 'menu emotes glass hidden' },
-      ...emotes.map((e) => h('button', { title: e, onclick: (ev) => { ev.stopPropagation(); on.emote(e); this.closeMenus(); this.focusScene(); } }, e)));
+      h('div', { class: 'menu-title' }, 'Gerakan'),
+      h('div', { class: 'gestures' },
+        ...GESTURES.map(([k, ico, label, key]) => h('button', { class: 'gesture', title: `${label} (${key})`, onclick: close(() => on.gesture(k)) },
+          h('span', { class: 'ico' }, ico), h('span', {}, label), h('kbd', {}, key))),
+        h('button', { class: 'gesture', title: 'Lambai (G)', onclick: close(() => on.wave()) }, h('span', { class: 'ico' }, '👋'), h('span', {}, 'Lambai'), h('kbd', {}, 'G')),
+        h('button', { class: 'gesture', title: 'Joget (Z)', onclick: close(() => on.dance()) }, h('span', { class: 'ico' }, '🕺'), h('span', {}, 'Joget'), h('kbd', {}, 'Z'))),
+      h('div', { class: 'menu-title' }, 'Emoji'),
+      h('div', { class: 'emoji-row' }, ...emotes.map((e) => h('button', { title: e, onclick: close(() => on.emote(e)) }, e))));
     this.statusMenu = h('div', { class: 'menu status glass hidden' },
-      ...['available', 'busy', 'dnd'].map((s) => h('button', { 'data-s': s, onclick: (ev) => { ev.stopPropagation(); on.status(s); this.closeMenus(); this.focusScene(); } },
+      ...['available', 'busy', 'dnd'].map((s) => h('button', { 'data-s': s, onclick: close(() => on.status(s)) },
         h('span', { class: `dot ${s}` }), STATUS_LABEL[s])));
 
     const bar = h('div', { class: 'toolbar glass' },
-      tool('🎙️', 'Mic', soon, { soon: true, cls: 'off' }),
-      tool('📷', 'Kamera', soon, { soon: true, cls: 'off' }),
-      tool('🖥️', 'Share', soon, { soon: true, cls: 'off' }),
-      tool('⏺️', 'Record', soon, { soon: true, cls: 'off' }),
+      this.micBtn, this.camBtn, this.shareBtn, this.recBtn,
       h('div', { class: 'tool-sep' }),
+      this.lockBtn,
       tool('👋', 'Wave', () => on.wave(), { key: 'G' }),
       this.emoteBtn,
       this.danceBtn,
@@ -51,7 +69,7 @@ export class Toolbar {
       menu.classList.remove('hidden');
       const ar = anchor.getBoundingClientRect();
       const wr = this.wrap.getBoundingClientRect();
-      menu.style.left = Math.max(0, ar.left - wr.left + ar.width / 2 - menu.offsetWidth / 2) + 'px';
+      menu.style.left = Math.max(0, Math.min(wr.width - menu.offsetWidth, ar.left - wr.left + ar.width / 2 - menu.offsetWidth / 2)) + 'px';
     }
   }
 
@@ -71,5 +89,32 @@ export class Toolbar {
   setStatus(s) {
     this.statusBtn.querySelector('.ico').textContent = { available: '🟢', busy: '🟡', dnd: '⛔' }[s] || '🟢';
     for (const b of this.statusMenu.querySelectorAll('button')) b.classList.toggle('active', b.dataset.s === s);
+  }
+
+  /** Status tombol media. */
+  setMedia({ mic, cam, screen, rec, recSecs }) {
+    const set = (b, on, ico, offIco) => {
+      b.classList.toggle('active', on);
+      b.classList.toggle('off', !on);
+      if (ico) b.querySelector('.ico').textContent = on ? ico : offIco;
+    };
+    set(this.micBtn, mic, '🎙️', '🔇');
+    set(this.camBtn, cam, '📷', '📷');
+    set(this.shareBtn, screen);
+    set(this.recBtn, rec);
+    this.recBtn.classList.toggle('rec', rec);
+    this.recBtn.querySelector('.lbl').textContent = rec && recSecs != null ? `${String(Math.floor(recSecs / 60)).padStart(2, '0')}:${String(recSecs % 60).padStart(2, '0')}` : 'Record';
+  }
+
+  /** lock: { available: bisa dikunci dari sini, locked } */
+  setLock({ available, locked }) {
+    this.lockBtn.disabled = !available;
+    this.lockBtn.classList.toggle('active', !!locked);
+    this.lockBtn.classList.toggle('off', !locked);
+    this.lockBtn.querySelector('.ico').textContent = locked ? '🔒' : '🔓';
+    this.lockBtn.querySelector('.lbl').textContent = locked ? 'Buka' : 'Kunci';
+    this.lockBtn.title = available
+      ? (locked ? 'Buka kunci ruangan ini (L)' : 'Kunci ruangan ini — orang luar harus mengetuk (L)')
+      : 'Masuk ke ruangan berpintu untuk mengunci (L)';
   }
 }

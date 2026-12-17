@@ -72,6 +72,36 @@ pub struct Movement {
     pub run_speed: f64,
     pub radius: f64,
     pub send_hz: f64,
+    pub bike_speed: f64,
+    pub car_speed: f64,
+    pub bike_radius: f64,
+    pub car_radius: f64,
+}
+
+/// Kendaraan terparkir di awal (posisi berikutnya disimpan di memori server).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct VehicleDef {
+    pub id: String,
+    /// "bike" | "car"
+    pub kind: String,
+    pub x: f64,
+    pub z: f64,
+    #[serde(default)]
+    pub ry: f64,
+}
+
+/// Tempat duduk yang dibangkitkan dari furnitur (kursi, bangku, sofa, ...).
+/// `ry` = arah hadap avatar saat duduk (konvensi sama dengan avatar: hadap (-sin ry, -cos ry)).
+#[derive(Debug, Clone, Serialize)]
+pub struct Seat {
+    pub id: String,
+    pub x: f64,
+    pub z: f64,
+    pub ry: f64,
+    /// Tinggi dudukan (m).
+    pub h: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub zone: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -182,6 +212,8 @@ pub struct WorldDef {
     pub desk_grid: DeskGrid,
     pub furniture: Vec<Furniture>,
     #[serde(default)]
+    pub vehicles: Vec<VehicleDef>,
+    #[serde(default)]
     pub decor: Vec<serde_json::Value>,
 }
 
@@ -251,9 +283,63 @@ pub struct World {
     pub furniture: Vec<Furniture>,
     pub decor: Vec<serde_json::Value>,
     pub grid: GridState,
+    pub vehicles: Vec<VehicleDef>,
+    pub seats: Vec<Seat>,
     /// Persegi padat (dinding + furnitur yang bertabrakan).
     #[serde(skip)]
     pub solids: Vec<Rect>,
+}
+
+/// Bangkitkan tempat duduk dari furnitur. ID berdasar posisi supaya stabil
+/// walau grid meja berubah.
+fn seats_for(furniture: &[Furniture]) -> Vec<Seat> {
+    let mut out = Vec::new();
+    for f in furniture {
+        let rot = -f.rot.to_radians();
+        let (h, extra_turn) = match f.kind.as_str() {
+            "chair" => (0.46, 0.0),
+            "stool" => (0.62, 0.0),
+            "bench" => (0.49, 0.0),
+            // Sofa menghadap +z bila tidak diputar (sandaran di -z); kursi menghadap -z.
+            "sofa" => (0.45, std::f64::consts::PI),
+            "beanbag" => (0.32, 0.0),
+            _ => continue,
+        };
+        let ry = rot + extra_turn;
+        let (cx, cz) = (f.x + f.w / 2.0, f.z + f.d / 2.0);
+        // Furnitur panjang (sofa, bangku) punya beberapa dudukan di sepanjang sisi panjangnya.
+        let long = f.w.max(f.d);
+        let n = if matches!(f.kind.as_str(), "sofa" | "bench") {
+            ((long / 1.2).floor() as usize).max(1)
+        } else {
+            1
+        };
+        // Sedikit maju ke arah hadap supaya avatar tidak "tenggelam" di sandaran sofa.
+        let fwd = if f.kind == "sofa" { 0.15 } else { 0.0 };
+        let (fx, fz) = (-ry.sin() * fwd, -ry.cos() * fwd);
+        for i in 0..n {
+            let off = -long / 2.0 + (i as f64 + 0.5) * long / n as f64;
+            let (x, z) = if f.w >= f.d {
+                (cx + off, cz)
+            } else {
+                (cx, cz + off)
+            };
+            let (x, z) = (x + fx, z + fz);
+            out.push(Seat {
+                id: format!(
+                    "seat-{}-{}",
+                    (x * 100.0).round() as i64,
+                    (z * 100.0).round() as i64
+                ),
+                x,
+                z,
+                ry,
+                h,
+                zone: None,
+            });
+        }
+    }
+    out
 }
 
 pub fn desk_id(row: u32, col: u32) -> String {
@@ -439,6 +525,13 @@ impl World {
             })
             .chain(furniture.iter().filter(|f| f.collide).map(Furniture::rect))
             .collect();
+        let mut seats = seats_for(&furniture);
+        for st in &mut seats {
+            st.zone = zones
+                .iter()
+                .find(|z| z.rect.contains(st.x, st.z))
+                .map(|z| z.id.clone());
+        }
         World {
             version: def.version,
             name: def.name.clone(),
@@ -459,8 +552,14 @@ impl World {
                 max_rows: g.max_rows,
                 max_cols: g.max_cols,
             },
+            vehicles: def.vehicles.clone(),
+            seats,
             solids,
         }
+    }
+
+    pub fn seat(&self, id: &str) -> Option<&Seat> {
+        self.seats.iter().find(|s| s.id == id)
     }
 
     /// Zona (ruangan/meja) yang berisi titik ini. Zona tidak tumpang tindih (dites).
@@ -648,6 +747,72 @@ mod tests {
             .unwrap()
             .rect;
         assert!(w.segment_blocked(7.0, 10.6, 7.0, 9.4, &[door]));
+    }
+
+    #[test]
+    fn seats_generated_with_correct_facing() {
+        let w = World::load_embedded();
+        // Kursi meja (rot 0) menghadap meja di utara (-z) → ry 0, dan ada di zona meja.
+        let desk = w.zones.iter().find(|z| z.kind == ZoneKind::Desk).unwrap();
+        let chair = w
+            .seats
+            .iter()
+            .find(|s| s.zone.as_deref() == Some(desk.id.as_str()))
+            .expect("kursi meja");
+        assert!(chair.ry.abs() < 1e-9);
+        // Sofa di Lounge menghadap +z (ry = π) dan punya beberapa dudukan.
+        let lounge: Vec<_> = w
+            .seats
+            .iter()
+            .filter(|s| s.zone.as_deref() == Some("lounge"))
+            .collect();
+        assert!(lounge.len() >= 6, "sofa lounge: {}", lounge.len());
+        // Bangku Area Presentasi menghadap panggung di barat (-x) → ry = π/2.
+        let bench = w
+            .seats
+            .iter()
+            .find(|s| s.zone.as_deref() == Some("presentasi"))
+            .unwrap();
+        assert!(
+            (bench.ry - std::f64::consts::FRAC_PI_2).abs() < 1e-9,
+            "ry bangku {}",
+            bench.ry
+        );
+        // ID unik.
+        let mut ids: Vec<_> = w.seats.iter().map(|s| s.id.clone()).collect();
+        ids.sort();
+        let n = ids.len();
+        ids.dedup();
+        assert_eq!(n, ids.len());
+    }
+
+    #[test]
+    fn vehicles_parked_in_open_area() {
+        let def = WorldDef::embedded();
+        assert!(
+            def.vehicles.iter().any(|v| v.kind == "bike")
+                && def.vehicles.iter().any(|v| v.kind == "car")
+        );
+        for r in 1..=def.desk_grid.max_rows {
+            for c in 1..=def.desk_grid.max_cols {
+                let w = World::build(&def, r, c);
+                for v in &w.vehicles {
+                    assert!(
+                        w.zone_at(v.x, v.z).is_none(),
+                        "{} harus di area terbuka",
+                        v.id
+                    );
+                    let rad = if v.kind == "car" {
+                        w.movement.car_radius
+                    } else {
+                        w.movement.bike_radius
+                    };
+                    for (dx, dz) in [(0.0, 0.0), (rad, 0.0), (-rad, 0.0), (0.0, rad), (0.0, -rad)] {
+                        assert!(!w.is_blocked(v.x + dx, v.z + dz, &[]), "{} terhalang", v.id);
+                    }
+                }
+            }
+        }
     }
 
     #[test]

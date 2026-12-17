@@ -14,9 +14,10 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 /// Daftar migrasi berurutan. JANGAN mengubah migrasi yang sudah dirilis;
 /// tambahkan migrasi baru di akhir. Hanya pernyataan aditif.
-const MIGRATIONS: &[(i64, &str)] = &[(
-    1,
-    r#"
+const MIGRATIONS: &[(i64, &str)] = &[
+    (
+        1,
+        r#"
     CREATE TABLE IF NOT EXISTS users (
         id            INTEGER PRIMARY KEY AUTOINCREMENT,
         username      TEXT NOT NULL UNIQUE COLLATE NOCASE,
@@ -58,7 +59,10 @@ const MIGRATIONS: &[(i64, &str)] = &[(
         detail   TEXT
     );
     "#,
-)];
+    ),
+    // Tahap 2: foto wajah avatar (nama file di data/photos). Aditif.
+    (2, "ALTER TABLE users ADD COLUMN photo TEXT;"),
+];
 
 pub fn now_secs() -> i64 {
     SystemTime::now()
@@ -80,6 +84,7 @@ pub struct UserRow {
     pub password_hash: String,
     pub is_admin: bool,
     pub avatar_json: Option<String>,
+    pub photo: Option<String>,
 }
 
 #[derive(Debug)]
@@ -165,6 +170,7 @@ impl Db {
             password_hash: password_hash.to_string(),
             is_admin,
             avatar_json: Some(avatar_json.to_string()),
+            photo: None,
         })
     }
 
@@ -176,13 +182,14 @@ impl Db {
             password_hash: r.get(3)?,
             is_admin: r.get::<_, i64>(4)? != 0,
             avatar_json: r.get(5)?,
+            photo: r.get(6)?,
         })
     }
 
     pub fn user_by_username(&self, username: &str) -> rusqlite::Result<Option<UserRow>> {
         self.with(|c| {
             c.query_row(
-                "SELECT id, username, display_name, password_hash, is_admin, avatar_json FROM users WHERE username = ?1",
+                "SELECT id, username, display_name, password_hash, is_admin, avatar_json, photo FROM users WHERE username = ?1",
                 [username],
                 Self::map_user,
             )
@@ -193,11 +200,28 @@ impl Db {
     pub fn user_by_id(&self, id: i64) -> rusqlite::Result<Option<UserRow>> {
         self.with(|c| {
             c.query_row(
-                "SELECT id, username, display_name, password_hash, is_admin, avatar_json FROM users WHERE id = ?1",
+                "SELECT id, username, display_name, password_hash, is_admin, avatar_json, photo FROM users WHERE id = ?1",
                 [id],
                 Self::map_user,
             )
             .optional()
+        })
+    }
+
+    /// Set / lepas foto wajah (nama file). Mengembalikan nama file lama (kalau ada).
+    pub fn set_photo(&self, user_id: i64, photo: Option<&str>) -> rusqlite::Result<Option<String>> {
+        self.with(|c| {
+            let old: Option<String> = c
+                .query_row("SELECT photo FROM users WHERE id = ?1", [user_id], |r| {
+                    r.get(0)
+                })
+                .optional()?
+                .flatten();
+            c.execute(
+                "UPDATE users SET photo = ?1 WHERE id = ?2",
+                params![photo, user_id],
+            )?;
+            Ok(old)
         })
     }
 
@@ -231,7 +255,7 @@ impl Db {
     pub fn session_user(&self, token_hash: &str) -> rusqlite::Result<Option<UserRow>> {
         self.with(|c| {
             c.query_row(
-                "SELECT u.id, u.username, u.display_name, u.password_hash, u.is_admin, u.avatar_json
+                "SELECT u.id, u.username, u.display_name, u.password_hash, u.is_admin, u.avatar_json, u.photo
                  FROM sessions s JOIN users u ON u.id = s.user_id
                  WHERE s.token_hash = ?1 AND s.revoked_at IS NULL AND s.expires_at > ?2",
                 params![token_hash, now_secs()],
@@ -252,6 +276,24 @@ impl Db {
         })
     }
 
+    /// Entri log audit terbaru (paling baru dulu).
+    pub fn recent_audit(&self, limit: i64) -> rusqlite::Result<Vec<AuditRow>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT ts, user_id, action, detail FROM audit_log ORDER BY id DESC LIMIT ?1",
+            )?;
+            let rows = st.query_map([limit], |r| {
+                Ok(AuditRow {
+                    ts: r.get(0)?,
+                    user_id: r.get(1)?,
+                    action: r.get(2)?,
+                    detail: r.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                })
+            })?;
+            rows.collect()
+        })
+    }
+
     pub fn audit(&self, user_id: Option<i64>, action: &str, detail: &str) -> rusqlite::Result<()> {
         self.with(|c| {
             c.execute(
@@ -261,6 +303,14 @@ impl Db {
             .map(|_| ())
         })
     }
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct AuditRow {
+    pub ts: i64,
+    pub user_id: Option<i64>,
+    pub action: String,
+    pub detail: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -473,6 +523,36 @@ mod tests {
         db.set_setting("desk_grid", "3x4").unwrap();
         db.set_setting("desk_grid", "4x5").unwrap();
         assert_eq!(db.get_setting("desk_grid").unwrap().as_deref(), Some("4x5"));
+    }
+
+    #[test]
+    fn upgrade_from_stage1_db_backs_up_and_keeps_users() {
+        let dir = tempfile::tempdir().unwrap();
+        // Simulasikan DB Tahap 1: hanya migrasi 1, berisi satu pengguna.
+        {
+            let conn = Connection::open(dir.path().join("gather.sqlite")).unwrap();
+            migrate_with(&conn, &MIGRATIONS[..1], None).unwrap();
+            conn.execute(
+                "INSERT INTO users (username, display_name, password_hash, is_admin, created_at) VALUES ('lama', 'Lama', 'h', 1, 0)",
+                [],
+            )
+            .unwrap();
+        }
+        let db = Db::open(dir.path()).unwrap();
+        let u = db
+            .user_by_username("lama")
+            .unwrap()
+            .expect("pengguna lama tetap ada");
+        assert!(u.is_admin && u.photo.is_none());
+        let backups: Vec<_> = std::fs::read_dir(dir.path().join("backups"))
+            .unwrap()
+            .collect();
+        assert_eq!(backups.len(), 1, "backup dibuat sebelum migrasi 2");
+        assert_eq!(db.set_photo(u.id, Some("1-ab.jpg")).unwrap(), None);
+        assert_eq!(
+            db.set_photo(u.id, None).unwrap().as_deref(),
+            Some("1-ab.jpg")
+        );
     }
 
     #[test]

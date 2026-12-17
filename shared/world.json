@@ -4,7 +4,7 @@
   "bounds": { "w": 60, "d": 44 },
   "spawn": { "x": 54, "z": 20, "jitter": 1.5 },
   "proximity": { "connect": 3.5, "disconnect": 4.5 },
-  "movement": { "walkSpeed": 3.2, "runSpeed": 6.0, "radius": 0.3, "sendHz": 12 },
+  "movement": { "walkSpeed": 3.2, "runSpeed": 6.0, "radius": 0.3, "sendHz": 12, "bikeSpeed": 8.0, "carSpeed": 10.0, "bikeRadius": 0.45, "carRadius": 0.8 },
   "statuses": ["available", "busy", "dnd"],
   "emotes": ["👍", "😂", "❤️", "🎉", "👏", "😮", "🤔", "☕", "🔥", "🙏"],
   "outerWalls": [
@@ -79,15 +79,15 @@
 
     { "type": "stage", "x": 0.3, "z": 17.5, "w": 2.6, "d": 8.0, "collide": true },
     { "type": "screen", "x": 0.05, "z": 18.5, "w": 0.2, "d": 6.0 },
-    { "type": "bench", "x": 5.2, "z": 18.4, "w": 0.8, "d": 2.4 },
-    { "type": "bench", "x": 5.2, "z": 22.4, "w": 0.8, "d": 2.4 },
-    { "type": "bench", "x": 7.8, "z": 18.4, "w": 0.8, "d": 2.4 },
-    { "type": "bench", "x": 7.8, "z": 22.4, "w": 0.8, "d": 2.4 },
+    { "type": "bench", "x": 5.2, "z": 18.4, "w": 0.8, "d": 2.4, "rot": -90 },
+    { "type": "bench", "x": 5.2, "z": 22.4, "w": 0.8, "d": 2.4, "rot": -90 },
+    { "type": "bench", "x": 7.8, "z": 18.4, "w": 0.8, "d": 2.4, "rot": -90 },
+    { "type": "bench", "x": 7.8, "z": 22.4, "w": 0.8, "d": 2.4, "rot": -90 },
     { "type": "plant", "x": 10.0, "z": 13.4, "w": 0.7, "d": 0.7, "collide": true },
     { "type": "plant", "x": 10.0, "z": 30.9, "w": 0.7, "d": 0.7, "collide": true },
 
-    { "type": "sofa", "x": 1.0, "z": 42.4, "w": 4.2, "d": 1.2, "collide": true },
-    { "type": "sofa", "x": 6.4, "z": 42.4, "w": 4.2, "d": 1.2, "collide": true },
+    { "type": "sofa", "x": 1.0, "z": 42.4, "w": 4.2, "d": 1.2, "collide": true, "rot": 180 },
+    { "type": "sofa", "x": 6.4, "z": 42.4, "w": 4.2, "d": 1.2, "collide": true, "rot": 180 },
     { "type": "coffee-table", "x": 2.1, "z": 39.6, "w": 2.0, "d": 1.0, "collide": true },
     { "type": "coffee-table", "x": 7.5, "z": 39.6, "w": 2.0, "d": 1.0, "collide": true },
     { "type": "bookshelf", "x": 0.05, "z": 36.0, "w": 0.6, "d": 3.0, "collide": true },
@@ -105,6 +105,14 @@
     { "type": "bookshelf", "x": 59.35, "z": 15.0, "w": 0.6, "d": 3.0, "collide": true },
     { "type": "water", "x": 59.2, "z": 25.5, "w": 0.6, "d": 0.6, "collide": true },
     { "type": "plant", "x": 11.6, "z": 33.4, "w": 0.7, "d": 0.7, "collide": true }
+  ],
+  "vehicles": [
+    { "id": "sepeda-1", "kind": "bike", "x": 16.0, "z": 41.0, "ry": 0 },
+    { "id": "sepeda-2", "kind": "bike", "x": 17.3, "z": 41.0, "ry": 0 },
+    { "id": "sepeda-3", "kind": "bike", "x": 18.6, "z": 41.0, "ry": 0 },
+    { "id": "mobil-1", "kind": "car", "x": 23.0, "z": 40.6, "ry": 0 },
+    { "id": "mobil-2", "kind": "car", "x": 27.0, "z": 40.6, "ry": 0 },
+    { "id": "sepeda-4", "kind": "bike", "x": 57.6, "z": 24.0, "ry": 1.5708 }
   ],
   "decor": [
     { "type": "neon", "text": "GATHER RUST", "x": 34, "z": -0.1, "face": "S", "color": "#ff7eb6", "size": 0.8 },

@@ -34,38 +34,75 @@ export class Hud {
     }
   }
 
-  /** ctx: { kind: 'free'|'mine'|'other'|'closed-out'|'none', zoneName, ownerName, closed } */
-  setAction(ctx) {
-    const key = JSON.stringify(ctx);
+  /**
+   * ctxs: daftar konteks aksi (ditampilkan bertumpuk). Jenis: free, mine,
+   * other, closed-out (meja); room (dalam ruangan berpintu), locked-out (dekat
+   * ruangan terkunci); seated, driving, seat, vehicle (duduk/kendaraan).
+   */
+  setAction(ctxs) {
+    if (!Array.isArray(ctxs)) ctxs = [ctxs];
+    ctxs = ctxs.filter((c) => c && c.kind !== 'none');
+    const key = JSON.stringify(ctxs);
     if (key === this.actionKey) return;
     this.actionKey = key;
     const a = this.action;
     a.innerHTML = '';
     const btn = (label, act, cls = 'btn small') => h('button', { class: cls, onclick: () => this.onAction(act) }, label);
-    switch (ctx.kind) {
-      case 'free':
-        a.append(h('div', { class: 'msg' }, h('b', {}, ctx.zoneName), ' belum ada pemiliknya.'),
-          h('div', { class: 'row' }, btn([h('kbd', {}, 'C'), ' Claim meja ini'], 'claim')));
-        break;
-      case 'mine':
-        a.append(h('div', { class: 'msg' }, h('b', {}, ctx.zoneName), ` mejamu · ${ctx.closed ? '🔒 tertutup (tamu harus mengetuk)' : '🟢 terbuka untuk tamu'}`),
-          h('div', { class: 'row' },
-            btn(ctx.closed ? 'Buka untuk tamu' : 'Tutup / jangan ganggu', ctx.closed ? 'open' : 'close'),
-            btn('Lepas claim', 'release', 'btn small ghost')));
-        break;
-      case 'other':
-        a.append(h('div', { class: 'msg' }, h('b', {}, ctx.zoneName), ` milik ${ctx.ownerName}${ctx.closed ? ' (tertutup)' : ''}`));
-        if (ctx.isAdmin) a.append(h('div', { class: 'row' }, btn('Admin: lepas claim', 'admin-release', 'btn small ghost')));
-        break;
-      case 'closed-out':
-        a.append(h('div', { class: 'msg' }, '🔒 ', h('b', {}, ctx.zoneName), ` milik ${ctx.ownerName} sedang tertutup.`),
-          h('div', { class: 'row' }, btn([h('kbd', {}, 'K'), ' Ketuk'], 'knock')));
-        break;
-      default:
-        a.classList.add('hidden');
-        return;
+    const kb = (k, label) => [h('kbd', {}, k), ` ${label}`];
+    for (const ctx of ctxs) {
+      const sec = h('div', { class: 'sec' });
+      switch (ctx.kind) {
+        case 'free':
+          sec.append(h('div', { class: 'msg' }, h('b', {}, ctx.zoneName), ' belum ada pemiliknya.'),
+            h('div', { class: 'row' }, btn(kb('C', 'Claim meja ini'), 'claim')));
+          break;
+        case 'mine':
+          sec.append(h('div', { class: 'msg' }, h('b', {}, ctx.zoneName), ` mejamu · ${ctx.closed ? '🔒 tertutup (tamu harus mengetuk)' : '🟢 terbuka untuk tamu'}`),
+            h('div', { class: 'row' },
+              btn(ctx.closed ? 'Buka untuk tamu' : 'Tutup / jangan ganggu', ctx.closed ? 'open' : 'close'),
+              btn('Lepas claim', 'release', 'btn small ghost')));
+          break;
+        case 'other':
+          sec.append(h('div', { class: 'msg' }, h('b', {}, ctx.zoneName), ` milik ${ctx.ownerName}${ctx.closed ? ' (tertutup)' : ''}`));
+          if (ctx.isAdmin) sec.append(h('div', { class: 'row' }, btn('Admin: lepas claim', 'admin-release', 'btn small ghost')));
+          break;
+        case 'closed-out':
+          sec.append(h('div', { class: 'msg' }, '🔒 ', h('b', {}, ctx.zoneName), ` milik ${ctx.ownerName} sedang tertutup.`),
+            h('div', { class: 'row' }, btn(kb('K', 'Ketuk'), 'knock')));
+          break;
+        case 'room':
+          sec.append(h('div', { class: 'msg' }, ctx.locked ? '🔒 ' : '🔓 ', h('b', {}, ctx.zoneName),
+            ctx.locked ? ` dikunci oleh ${ctx.byName}. Orang luar harus mengetuk.` : ' terbuka — siapa pun bisa masuk.'),
+          h('div', { class: 'row' }, btn(kb('L', ctx.locked ? 'Buka kunci' : 'Kunci ruangan'), 'lock')));
+          break;
+        case 'locked-out':
+          sec.append(h('div', { class: 'msg' }, '🔒 ', h('b', {}, ctx.zoneName), ` sedang dikunci oleh ${ctx.byName}.`),
+            h('div', { class: 'row' }, btn(kb('K', 'Ketuk pintu'), 'knock-room'),
+              ctx.isAdmin ? btn('Admin: buka paksa', 'admin-unlock', 'btn small ghost') : null));
+          break;
+        case 'seated':
+          sec.append(h('div', { class: 'msg' }, '🪑 Kamu sedang duduk. Gerak atau tekan E untuk berdiri.'),
+            h('div', { class: 'row' }, btn(kb('E', 'Berdiri'), 'interact')));
+          break;
+        case 'driving':
+          sec.append(h('div', { class: 'msg' }, ctx.vehicle === 'car' ? '🚗 Kamu menyetir mobil kecil.' : '🚲 Kamu naik sepeda.'),
+            h('div', { class: 'row' }, btn(kb('E', 'Turun'), 'interact')));
+          break;
+        case 'vehicle':
+          sec.append(h('div', { class: 'row' }, btn(kb('E', ctx.vehicle === 'car' ? 'Naik mobil kecil 🚗' : 'Naik sepeda 🚲'), 'interact')));
+          break;
+        case 'vehicle-busy':
+          sec.append(h('div', { class: 'msg' }, `${ctx.vehicle === 'car' ? '🚗' : '🚲'} Sedang dipakai ${ctx.byName}.`));
+          break;
+        case 'seat':
+          sec.append(h('div', { class: 'row' }, btn(kb('E', `Duduk${ctx.label ? ` di ${ctx.label}` : ''} 🪑`), 'interact')));
+          break;
+        default:
+          continue;
+      }
+      a.append(sec);
     }
-    a.classList.remove('hidden');
+    a.classList.toggle('hidden', !a.children.length);
   }
 
   toast(text, { type = '', timeout = 3500, actions = [] } = {}) {

@@ -9,6 +9,7 @@ use std::{
 
 use axum::{
     Json, Router,
+    body::Bytes,
     extract::{
         State, WebSocketUpgrade,
         ws::{Message, WebSocket},
@@ -37,7 +38,10 @@ use crate::{
     world::WorldDef,
 };
 
-const WS_MAX_MESSAGE: usize = 16 * 1024;
+/// Pesan WS terbesar (SDP WebRTC dengan kamera + layar bisa > 16 KB).
+const WS_MAX_MESSAGE: usize = 64 * 1024;
+/// Foto wajah: maks 2 MB (klien sudah mengompres ke JPEG kecil).
+pub const PHOTO_MAX_BYTES: usize = 2 * 1024 * 1024;
 
 /// Hub + koneksi aktif di bawah satu kunci, supaya urutan pesan konsisten.
 pub struct Presence {
@@ -98,8 +102,17 @@ pub fn router(state: AppState) -> Router {
         .route("/api/logout", post(logout))
         .route("/api/me", get(me))
         .route("/api/me/avatar", put(save_avatar))
+        .route(
+            "/api/me/photo",
+            post(upload_photo)
+                .delete(delete_photo)
+                .layer(axum::extract::DefaultBodyLimit::max(PHOTO_MAX_BYTES)),
+        )
+        .route("/api/photos/{file}", get(get_photo))
+        .route("/api/ice", get(ice_servers))
         .route("/api/world", get(world))
         .route("/api/admin/desk-grid", put(admin_desk_grid))
+        .route("/api/admin/audit", get(admin_audit))
         .route("/ws", get(ws_handler));
     let statics = if index.exists() {
         Router::new().fallback_service(ServeDir::new(&static_dir).fallback(ServeFile::new(index)))
@@ -143,6 +156,7 @@ fn user_json(u: &UserRow) -> serde_json::Value {
         "display_name": u.display_name,
         "is_admin": u.is_admin,
         "avatar": Avatar::from_db(u.avatar_json.as_deref()),
+        "photo": u.photo,
     })
 }
 
@@ -305,6 +319,215 @@ async fn save_avatar(
     Json(json!({ "avatar": req.avatar })).into_response()
 }
 
+// ---------- foto wajah avatar ----------
+
+fn photos_dir(state: &AppState) -> std::path::PathBuf {
+    state.config.data_dir.join("photos")
+}
+
+/// Nama file foto yang sah: `<id>-<16 hex>.jpg|png` (tanpa path).
+pub fn valid_photo_name(name: &str) -> bool {
+    let Some((stem, ext)) = name.rsplit_once('.') else {
+        return false;
+    };
+    let Some((uid, rand)) = stem.split_once('-') else {
+        return false;
+    };
+    matches!(ext, "jpg" | "png")
+        && !uid.is_empty()
+        && uid.len() <= 12
+        && uid.bytes().all(|b| b.is_ascii_digit())
+        && rand.len() == 16
+        && rand
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+/// Kenali JPEG/PNG dari byte awalnya (bukan dari header Content-Type klien).
+pub fn sniff_image(b: &[u8]) -> Option<&'static str> {
+    if b.len() > 3 && b[..3] == [0xFF, 0xD8, 0xFF] {
+        Some("jpg")
+    } else if b.len() > 8 && b[..8] == [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A] {
+        Some("png")
+    } else {
+        None
+    }
+}
+
+/// Foto lama tidak dihapus: dipindah ke `photos/removed/` (tidak disajikan lagi).
+/// Brief melarang program menghapus data pengguna; operator bisa mengosongkan
+/// folder itu sendiri bila perlu.
+fn retire_photo(state: &AppState, name: &str) {
+    if !valid_photo_name(name) {
+        return;
+    }
+    let dir = photos_dir(state);
+    let removed = dir.join("removed");
+    if let Err(e) = std::fs::create_dir_all(&removed)
+        .and_then(|_| std::fs::rename(dir.join(name), removed.join(name)))
+    {
+        tracing::warn!("memindah foto lama {name} gagal: {e}");
+    }
+}
+
+async fn upload_photo(State(state): State<AppState>, headers: HeaderMap, body: Bytes) -> Response {
+    let Some((u, _)) = current_user(&state, &headers) else {
+        return api_error(StatusCode::UNAUTHORIZED, "belum masuk");
+    };
+    if body.len() > PHOTO_MAX_BYTES {
+        return api_error(StatusCode::PAYLOAD_TOO_LARGE, "foto maksimal 2 MB");
+    }
+    let Some(ext) = sniff_image(&body) else {
+        return api_error(StatusCode::BAD_REQUEST, "foto harus JPG atau PNG");
+    };
+    // Nama acak baru tiap unggah → URL berubah, cache lama tidak terpakai.
+    let name = format!("{}-{:016x}.{ext}", u.id, rand_u64());
+    let dir = photos_dir(&state);
+    if let Err(e) =
+        std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(&name), &body))
+    {
+        tracing::error!("simpan foto gagal: {e}");
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "gagal menyimpan foto");
+    }
+    match state.db.set_photo(u.id, Some(&name)) {
+        Ok(old) => {
+            if let Some(old) = old {
+                retire_photo(&state, &old);
+            }
+        }
+        Err(e) => {
+            tracing::error!("simpan foto (db) gagal: {e}");
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "gagal menyimpan foto");
+        }
+    }
+    let mut p = state.presence();
+    let out = p.hub.set_photo(u.id, Some(name.clone()));
+    p.dispatch(out);
+    Json(json!({ "photo": name })).into_response()
+}
+
+fn rand_u64() -> u64 {
+    use rand_core::{OsRng, RngCore};
+    OsRng.next_u64()
+}
+
+async fn delete_photo(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let Some((u, _)) = current_user(&state, &headers) else {
+        return api_error(StatusCode::UNAUTHORIZED, "belum masuk");
+    };
+    match state.db.set_photo(u.id, None) {
+        Ok(Some(old)) => retire_photo(&state, &old),
+        Ok(None) => {}
+        Err(e) => {
+            tracing::error!("hapus foto (db) gagal: {e}");
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "gagal menghapus foto");
+        }
+    }
+    let mut p = state.presence();
+    let out = p.hub.set_photo(u.id, None);
+    p.dispatch(out);
+    Json(json!({ "photo": null })).into_response()
+}
+
+async fn get_photo(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Path(file): axum::extract::Path<String>,
+) -> Response {
+    if current_user(&state, &headers).is_none() {
+        return api_error(StatusCode::UNAUTHORIZED, "belum masuk");
+    }
+    if !valid_photo_name(&file) {
+        return api_error(StatusCode::NOT_FOUND, "tidak ada");
+    }
+    match std::fs::read(photos_dir(&state).join(&file)) {
+        Ok(bytes) => {
+            let ct = if file.ends_with(".png") {
+                "image/png"
+            } else {
+                "image/jpeg"
+            };
+            (
+                [
+                    (header::CONTENT_TYPE, ct),
+                    // Nama file berubah tiap unggah, jadi aman di-cache lama.
+                    (
+                        header::CACHE_CONTROL,
+                        "private, max-age=31536000, immutable",
+                    ),
+                ],
+                bytes,
+            )
+                .into_response()
+        }
+        Err(_) => api_error(StatusCode::NOT_FOUND, "tidak ada"),
+    }
+}
+
+// ---------- WebRTC: server ICE ----------
+
+/// Daftar server ICE (STUN/TURN) dari konfigurasi. Butuh sesi karena
+/// kredensial TURN tidak untuk publik. Kosong = cukup kandidat LAN.
+async fn ice_servers(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if current_user(&state, &headers).is_none() {
+        return api_error(StatusCode::UNAUTHORIZED, "belum masuk");
+    }
+    let c = &state.config;
+    let mut servers = Vec::new();
+    if !c.stun_urls.is_empty() {
+        servers.push(json!({ "urls": c.stun_urls }));
+    }
+    if let Some(url) = &c.turn_url {
+        servers.push(json!({
+            "urls": url,
+            "username": c.turn_username.clone().unwrap_or_default(),
+            "credential": c.turn_credential.clone().unwrap_or_default(),
+        }));
+    }
+    Json(json!({ "iceServers": servers })).into_response()
+}
+
+// ---------- admin: log audit ----------
+
+async fn admin_audit(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let Some((u, _)) = current_user(&state, &headers) else {
+        return api_error(StatusCode::UNAUTHORIZED, "belum masuk");
+    };
+    if !u.is_admin {
+        return api_error(StatusCode::FORBIDDEN, "khusus admin");
+    }
+    match state.db.recent_audit(80) {
+        Ok(rows) => {
+            let mut names: HashMap<i64, String> = HashMap::new();
+            let items: Vec<_> = rows
+                .into_iter()
+                .map(|r| {
+                    let who = r.user_id.map(|id| {
+                        names
+                            .entry(id)
+                            .or_insert_with(|| {
+                                state
+                                    .db
+                                    .user_by_id(id)
+                                    .ok()
+                                    .flatten()
+                                    .map(|u| u.display_name)
+                                    .unwrap_or_else(|| format!("#{id}"))
+                            })
+                            .clone()
+                    });
+                    json!({ "ts": r.ts, "who": who, "action": r.action, "detail": r.detail })
+                })
+                .collect();
+            Json(json!({ "items": items })).into_response()
+        }
+        Err(e) => {
+            tracing::error!("baca audit gagal: {e}");
+            api_error(StatusCode::INTERNAL_SERVER_ERROR, "gagal membaca log")
+        }
+    }
+}
+
 async fn world(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if current_user(&state, &headers).is_none() {
         return api_error(StatusCode::UNAUTHORIZED, "belum masuk");
@@ -411,6 +634,7 @@ async fn run_socket(state: AppState, user: UserRow, socket: WebSocket) {
             name: user.display_name.clone(),
             avatar: Avatar::from_db(user.avatar_json.as_deref()),
             is_admin: user.is_admin,
+            photo: user.photo.clone(),
         };
         let out = p.hub.join(info, Instant::now());
         p.dispatch(out);

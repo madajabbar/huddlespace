@@ -123,7 +123,7 @@ export class Panel {
       h('div', { class: 'avatar-dot', style: { background: `linear-gradient(180deg, ${p.avatar.hair_color} 0 32%, ${p.avatar.skin} 32% 62%, ${p.avatar.shirt} 62%)` } },
         h('span', { class: `dot ${p.status}` })),
       h('div', { class: 'info' },
-        h('div', { class: 'nm' }, p.name, p.isAdmin ? ' ⭐' : ''),
+        h('div', { class: 'nm' }, p.name, p.isAdmin ? ' ⭐' : '', p.media ? h('span', { class: 'media-ico', title: 'Mic · kamera · berbagi layar · rekam' }, ` ${p.media}`) : null),
         h('div', { class: 'sub' }, `${STATUS_LABEL[p.status] || ''} · ${p.where}${p.desk ? ` · 🪑 ${p.desk}` : ''}`)),
       p.isMe ? h('span', { class: 'pill me' }, 'kamu') : p.connected ? h('span', { class: 'pill on' }, 'terhubung') : h('span', { class: 'pill offc' }, 'tidak terhubung'));
     if (me.length) v.append(...me.map(row));

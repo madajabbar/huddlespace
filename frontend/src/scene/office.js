@@ -1,7 +1,7 @@
 // Membangun kantor 3D dari layout yang dikirim server (/ws welcome / layout).
 // Semua posisi berasal dari data; tidak ada koordinat ruangan di kode ini.
 import * as THREE from 'three';
-import { woodFloor, floorTexture, deskRug, textTexture, skyline, screenTexture } from './textures.js';
+import { woodFloor, floorTexture, deskRug, textTexture, skyline, screenTexture, emojiTexture } from './textures.js';
 
 const matCache = new Map();
 function mat(color, opts = {}) {
@@ -216,6 +216,7 @@ export class Office {
     this.deskVisuals = new Map();
     this.cutaway = [];
     this.neons = [];
+    this.doorLocks = new Map();
     this.skylineTex = skyline();
   }
 
@@ -230,6 +231,7 @@ export class Office {
     this.deskVisuals.clear();
     this.cutaway = [];
     this.neons = [];
+    this.doorLocks = new Map();
     sofaIdx = 0;
   }
 
@@ -445,6 +447,30 @@ export class Office {
       sign.rotation.y = d.side === 'S' ? 0 : d.side === 'N' ? Math.PI : d.side === 'W' ? -Math.PI / 2 : Math.PI / 2;
       R.add(sign);
     }
+    // Penanda pintu terkunci: panel kaca merah-amber di celah pintu + gembok.
+    if (d.lockable) {
+      const g = new THREE.Group();
+      const panel = new THREE.Mesh(
+        new THREE.BoxGeometry(horizontal ? r.w : 0.06, h - 0.05, horizontal ? 0.06 : r.d),
+        new THREE.MeshStandardMaterial({ color: '#ef6461', emissive: '#ff7a59', emissiveIntensity: 0.5, transparent: true, opacity: 0.42, depthWrite: false }),
+      );
+      panel.position.set(r.x + r.w / 2, (h - 0.05) / 2, r.z + r.d / 2);
+      g.add(panel);
+      const lock = new THREE.Sprite(new THREE.SpriteMaterial({ map: emojiTexture('🔒'), transparent: true, depthTest: false }));
+      lock.scale.set(0.55, 0.55, 1);
+      lock.position.set(r.x + r.w / 2, h + 0.75, r.z + r.d / 2);
+      lock.renderOrder = 9;
+      g.add(lock);
+      g.visible = false;
+      R.add(g);
+      this.doorLocks.set(d.room, { group: g, panel, lock, baseY: h + 0.75 });
+    }
+  }
+
+  /** Tampilkan penanda kunci di pintu ruangan yang terkunci. */
+  setLocks(locks) {
+    const set = new Set(locks.map((l) => l.room));
+    for (const [room, v] of this.doorLocks) v.group.visible = set.has(room);
   }
 
   buildNeon(dc) {
@@ -481,6 +507,11 @@ export class Office {
   }
 
   animate(t) {
+    for (const v of this.doorLocks.values()) {
+      if (!v.group.visible) continue;
+      v.panel.material.opacity = 0.34 + Math.sin(t * 3) * 0.08;
+      v.lock.position.y = v.baseY + Math.sin(t * 2.4) * 0.06;
+    }
     for (const n of this.neons) {
       const f = 0.92 + Math.sin(t * 2 + n.phase) * 0.05 + (Math.sin(t * 17 + n.phase) > 0.995 ? -0.3 : 0);
       n.mesh.material.opacity = f;
