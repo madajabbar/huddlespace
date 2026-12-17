@@ -6,6 +6,8 @@ pub mod avatar;
 pub mod config;
 pub mod db;
 pub mod hub;
+pub mod mail;
 pub mod protocol;
 pub mod space;
+pub mod tls;
 pub mod world;

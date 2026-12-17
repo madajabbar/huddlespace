@@ -15,6 +15,7 @@ use tower::ServiceExt;
 
 struct Api {
     app: Router,
+    state: AppState,
     _dir: tempfile::TempDir,
 }
 
@@ -23,9 +24,18 @@ impl Api {
         let dir = tempfile::tempdir().unwrap();
         let state = AppState::new(Config::for_tests(dir.path().to_path_buf())).unwrap();
         Api {
-            app: router(state),
+            app: router(state.clone()),
+            state,
             _dir: dir,
         }
+    }
+
+    /// Kode OTP terakhir yang "dikirim" mode dev ke alamat ini.
+    fn otp(&self, email: &str) -> String {
+        self.state
+            .mailer
+            .last_dev_code(email)
+            .expect("kode OTP di outbox dev")
     }
 
     async fn call(
@@ -57,12 +67,29 @@ impl Api {
         (status, json, set_cookie)
     }
 
-    async fn register(&self, user: &str) -> (StatusCode, Value, Option<String>) {
+    /// Daftar tanpa verifikasi: akun pending.
+    async fn register_pending(&self, user: &str) -> (StatusCode, Value, Option<String>) {
         self.call(
             "POST",
             "/api/register",
             None,
-            Some(json!({ "username": user, "display_name": user.to_uppercase(), "password": "password-panjang", "invite_code": "kode-tes" })),
+            Some(json!({ "username": user, "display_name": user.to_uppercase(), "password": "password-panjang", "invite_code": "kode-tes", "email": format!("{user}@contoh.test") })),
+        )
+        .await
+    }
+
+    /// Daftar + masukkan OTP dari outbox dev: akun aktif + cookie sesi.
+    async fn register(&self, user: &str) -> (StatusCode, Value, Option<String>) {
+        let (s, b, c) = self.register_pending(user).await;
+        if s != StatusCode::OK {
+            return (s, b, c);
+        }
+        let code = self.otp(&format!("{user}@contoh.test"));
+        self.call(
+            "POST",
+            "/api/register/verify",
+            None,
+            Some(json!({ "username": user, "code": code })),
         )
         .await
     }
@@ -103,11 +130,15 @@ async fn registration_requires_valid_invite_and_first_user_is_admin() {
 #[tokio::test]
 async fn cookie_is_httponly_and_login_logout_work() {
     let api = Api::new();
+    api.register_pending("ana").await;
+    let code = api.otp("ana@contoh.test");
     let req = Request::builder()
         .method("POST")
-        .uri("/api/register")
+        .uri("/api/register/verify")
         .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(json!({ "username": "ana", "display_name": "Ana", "password": "password-panjang", "invite_code": "kode-tes" }).to_string()))
+        .body(Body::from(
+            json!({ "username": "ana", "code": code }).to_string(),
+        ))
         .unwrap();
     let res = api.app.clone().oneshot(req).await.unwrap();
     let raw = res
@@ -407,4 +438,260 @@ async fn ice_config_needs_session_and_audit_log_is_admin_only() {
             .any(|i| i["action"] == "set_desk_grid" && i["who"] == "MADA"),
         "{body}"
     );
+}
+
+#[tokio::test]
+async fn register_needs_email_and_otp_before_login() {
+    let api = Api::new();
+    let (s, b, _) = api
+        .call("POST", "/api/register", None, Some(json!({ "username": "tanpa", "display_name": "T", "password": "password-panjang", "invite_code": "kode-tes" })))
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "email wajib: {b}");
+    let (s, b, cookie) = api.register_pending("rina").await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(b["pending"], true);
+    assert_eq!(b["dev_mode"], true);
+    assert!(b.get("dev_code").is_none(), "kode tidak bocor di respons");
+    assert!(cookie.is_none(), "belum ada sesi sebelum OTP");
+    // Login sebelum verifikasi: ditolak dengan petunjuk.
+    let (s, b, _) = api
+        .call(
+            "POST",
+            "/api/login",
+            None,
+            Some(json!({ "username": "rina", "password": "password-panjang" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    assert_eq!(b["need_verify"], true);
+    // Kode salah menghitung percobaan; kode benar mengaktifkan akun.
+    let code = api.otp("rina@contoh.test");
+    let wrong = if code == "000000" { "111111" } else { "000000" };
+    let (s, b, _) = api
+        .call(
+            "POST",
+            "/api/register/verify",
+            None,
+            Some(json!({ "username": "rina", "code": wrong })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert!(b["error"].as_str().unwrap().contains("sisa 4"), "{b}");
+    // Kirim ulang terlalu cepat ditolak.
+    let (s, b, _) = api
+        .call(
+            "POST",
+            "/api/register/resend",
+            None,
+            Some(json!({ "username": "rina" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS);
+    assert!(b["retry_after"].as_i64().unwrap() > 0);
+    let (s, b, cookie) = api
+        .call(
+            "POST",
+            "/api/register/verify",
+            None,
+            Some(json!({ "username": "rina", "code": code })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(b["user"]["email"], "rina@contoh.test");
+    assert_eq!(b["user"]["is_admin"], true, "akun aktif pertama = admin");
+    assert!(cookie.is_some());
+    // Kode sekali pakai.
+    let (s, _, _) = api
+        .call(
+            "POST",
+            "/api/register/verify",
+            None,
+            Some(json!({ "username": "rina", "code": code })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    // Email sama tidak bisa dipakai akun lain.
+    let (s, _, _) = api
+        .call("POST", "/api/register", None, Some(json!({ "username": "rina2", "display_name": "R", "password": "password-panjang", "invite_code": "kode-tes", "email": "RINA@contoh.test" })))
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT);
+}
+
+#[tokio::test]
+async fn too_many_wrong_codes_burn_the_code() {
+    let api = Api::new();
+    api.register_pending("budi").await;
+    let code = api.otp("budi@contoh.test");
+    let wrong = if code == "000000" { "111111" } else { "000000" };
+    for _ in 0..5 {
+        api.call(
+            "POST",
+            "/api/register/verify",
+            None,
+            Some(json!({ "username": "budi", "code": wrong })),
+        )
+        .await;
+    }
+    let (s, b, _) = api
+        .call(
+            "POST",
+            "/api/register/verify",
+            None,
+            Some(json!({ "username": "budi", "code": code })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "kode hangus setelah 5x salah");
+    assert!(b["error"].as_str().unwrap().contains("minta kode baru"));
+}
+
+#[tokio::test]
+async fn forgot_password_does_not_leak_and_reset_revokes_sessions() {
+    let api = Api::new();
+    let (_, _, old_cookie) = api.register("sari").await;
+    let old_cookie = old_cookie.unwrap();
+    let (s1, b1, _) = api
+        .call(
+            "POST",
+            "/api/password/forgot",
+            None,
+            Some(json!({ "email": "sari@contoh.test" })),
+        )
+        .await;
+    let (s2, b2, _) = api
+        .call(
+            "POST",
+            "/api/password/forgot",
+            None,
+            Some(json!({ "email": "tidak-ada@contoh.test" })),
+        )
+        .await;
+    assert_eq!((s1, s2), (StatusCode::OK, StatusCode::OK));
+    assert_eq!(b1, b2, "jawaban sama untuk email terdaftar / tidak");
+    // Kode dikirim di latar: tunggu sebentar.
+    let mut code = None;
+    for _ in 0..50 {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        let outbox = api.state.mailer.dev_outbox.lock().unwrap();
+        code = outbox
+            .iter()
+            .rev()
+            .find(|m| m.subject.contains("reset"))
+            .map(|m| m.code.clone());
+        if code.is_some() {
+            break;
+        }
+    }
+    let code = code.expect("kode reset terkirim");
+    let (s, _, _) = api
+        .call(
+            "POST",
+            "/api/password/reset",
+            None,
+            Some(json!({ "email": "sari@contoh.test", "code": code, "password": "pendek" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "password baru divalidasi");
+    let (s, _, _) = api
+        .call("POST", "/api/password/reset", None, Some(json!({ "email": "sari@contoh.test", "code": code, "password": "password-baru-123" })))
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, _, _) = api.call("GET", "/api/me", Some(&old_cookie), None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED, "sesi lama dicabut");
+    let (s, _, _) = api
+        .call("POST", "/api/password/reset", None, Some(json!({ "email": "sari@contoh.test", "code": code, "password": "password-lain-123" })))
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "kode reset sekali pakai");
+    let (s, _, _) = api
+        .call(
+            "POST",
+            "/api/login",
+            None,
+            Some(json!({ "username": "sari", "password": "password-baru-123" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn old_account_without_email_can_login_and_add_email() {
+    let api = Api::new();
+    // Akun lama (Tahap 1–3): dibuat langsung di DB tanpa email.
+    let hash = gather_rust::auth::hash_password("password-lama-1").unwrap();
+    api.state
+        .db
+        .create_user("lama", "Lama", &hash, "{}")
+        .unwrap();
+    let (s, b, cookie) = api
+        .call(
+            "POST",
+            "/api/login",
+            None,
+            Some(json!({ "username": "lama", "password": "password-lama-1" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(b["user"]["need_email"], true);
+    let cookie = cookie.unwrap();
+    let (s, _, _) = api
+        .call(
+            "POST",
+            "/api/me/email",
+            Some(&cookie),
+            Some(json!({ "email": "bukan-email" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    let (s, _, _) = api
+        .call(
+            "POST",
+            "/api/me/email",
+            Some(&cookie),
+            Some(json!({ "email": "Lama@Contoh.test" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    let code = api.otp("lama@contoh.test");
+    let (s, b, _) = api
+        .call(
+            "POST",
+            "/api/me/email/verify",
+            Some(&cookie),
+            Some(json!({ "code": code })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(b["user"]["email"], "lama@contoh.test");
+    assert_eq!(b["user"]["need_email"], false);
+}
+
+#[tokio::test]
+async fn otp_requests_are_rate_limited_per_email() {
+    let api = Api::new();
+    api.register("dina").await;
+    // 5 kode per email per jam: permintaan berikutnya diam-diam tidak dikirim.
+    let count = || {
+        api.state
+            .mailer
+            .dev_outbox
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|m| m.to == "dina@contoh.test")
+            .count()
+    };
+    let before = count();
+    for _ in 0..8 {
+        let (s, _, _) = api
+            .call(
+                "POST",
+                "/api/password/forgot",
+                None,
+                Some(json!({ "email": "dina@contoh.test" })),
+            )
+            .await;
+        assert_eq!(s, StatusCode::OK);
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(300)).await;
+    // Jeda kirim ulang 60 detik: hanya satu kode reset yang benar-benar dikirim.
+    assert_eq!(count() - before, 1);
 }

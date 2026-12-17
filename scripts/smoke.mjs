@@ -5,6 +5,7 @@
 // Pakai:  node scripts/smoke.mjs [http://localhost:8788] [kode-undangan]
 // Butuh Node 22+ (fetch & WebSocket bawaan). Membuat 2 akun uji "smk_xxxx".
 import { NavGrid, moveWithCollision, inRect, blockedAt } from '../frontend/src/collision.js';
+import { registerVerified } from './register-otp.mjs';
 
 const args = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 const TOUR = process.argv.includes('--tour');
@@ -18,15 +19,7 @@ const ok = (cond, label) => {
 };
 
 async function register(username) {
-  const res = await fetch(`${BASE}/api/register`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, display_name: username.toUpperCase(), password: 'password-uji-123', invite_code: INVITE }),
-  });
-  const body = await res.json();
-  if (!res.ok) throw new Error(`register ${username}: ${res.status} ${body.error}`);
-  const cookie = res.headers.get('set-cookie').split(';')[0];
-  return { user: body.user, cookie };
+  return registerVerified(fetch, BASE, INVITE, username);
 }
 
 class Bot {

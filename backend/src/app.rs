@@ -3,18 +3,19 @@
 
 use std::{
     collections::HashMap,
+    net::SocketAddr,
     sync::{Arc, Mutex},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use axum::{
     Json, Router,
     body::Bytes,
     extract::{
-        State, WebSocketUpgrade,
+        ConnectInfo, FromRequestParts, State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
-    http::{HeaderMap, HeaderValue, StatusCode, header},
+    http::{HeaderMap, HeaderValue, StatusCode, header, request::Parts},
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
@@ -28,11 +29,12 @@ use tower_http::{
 };
 
 use crate::{
-    auth::{self, LoginLimiter},
+    auth::{self, LoginLimiter, RateLimiter},
     avatar::Avatar,
     config::Config,
-    db::{CreateUserError, Db, UserRow},
+    db::{CreateUserError, Db, EmailError, UserRow},
     hub::{GridError, Hub, JoinInfo, Outbox},
+    mail::{self, Mailer},
     protocol::{ClientMsg, ServerMsg},
     space::PlayerId,
     world::WorldDef,
@@ -68,21 +70,29 @@ pub struct AppState {
     pub config: Arc<Config>,
     pub presence: Arc<Mutex<Presence>>,
     pub limiter: Arc<LoginLimiter>,
+    pub mailer: Arc<Mailer>,
+    pub rate: Arc<RateLimiter>,
 }
 
 impl AppState {
     pub fn new(config: Config) -> Result<AppState, String> {
         let db = Db::open(&config.data_dir)?;
         let hub = Hub::new(WorldDef::embedded(), db.clone())?;
+        let config = Arc::new(config);
         Ok(AppState {
             db,
-            config: Arc::new(config),
+            config: config.clone(),
             presence: Arc::new(Mutex::new(Presence {
                 hub,
                 conns: HashMap::new(),
                 next_conn: 0,
             })),
             limiter: Arc::new(LoginLimiter::default()),
+            mailer: Arc::new(Mailer::new(
+                config.resend_api_key.clone(),
+                config.resend_from.clone(),
+            )),
+            rate: Arc::new(RateLimiter::default()),
         })
     }
 
@@ -116,7 +126,13 @@ pub fn router(state: AppState) -> Router {
         .route("/api/health", get(|| async { Json(json!({ "ok": true })) }))
         .route("/api/config", get(public_config))
         .route("/api/register", post(register))
+        .route("/api/register/verify", post(register_verify))
+        .route("/api/register/resend", post(register_resend))
         .route("/api/login", post(login))
+        .route("/api/password/forgot", post(password_forgot))
+        .route("/api/password/reset", post(password_reset))
+        .route("/api/me/email", post(me_email))
+        .route("/api/me/email/verify", post(me_email_verify))
         .route("/api/logout", post(logout))
         .route("/api/me", get(me))
         .route("/api/me/avatar", put(save_avatar))
@@ -175,6 +191,8 @@ fn user_json(u: &UserRow) -> serde_json::Value {
         "is_admin": u.is_admin,
         "avatar": Avatar::from_db(u.avatar_json.as_deref()),
         "photo": u.photo,
+        "email": u.email,
+        "need_email": u.email.is_none(),
     })
 }
 
@@ -199,7 +217,210 @@ fn with_session(state: &AppState, user: &UserRow) -> Response {
 // ---------- handlers ----------
 
 async fn public_config(State(state): State<AppState>) -> Json<serde_json::Value> {
-    Json(json!({ "registration_open": state.config.invite_code.is_some() }))
+    Json(json!({
+        "registration_open": state.config.invite_code.is_some(),
+        "email_dev_mode": state.mailer.dev_mode(),
+    }))
+}
+
+// ---------- email OTP ----------
+
+/// IP klien untuk pembatas laju. `X-Forwarded-For` hanya dipercaya bila
+/// `GR_TRUST_PROXY=1` (server di belakang reverse proxy milik sendiri).
+pub struct ClientIp(pub String);
+
+impl FromRequestParts<AppState> for ClientIp {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        state: &AppState,
+    ) -> Result<Self, Self::Rejection> {
+        if state.config.trust_proxy
+            && let Some(ip) = parts
+                .headers
+                .get("x-forwarded-for")
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.split(',').next())
+                .map(|v| v.trim().to_string())
+                .filter(|v| !v.is_empty())
+        {
+            return Ok(ClientIp(ip));
+        }
+        Ok(ClientIp(
+            parts
+                .extensions
+                .get::<ConnectInfo<SocketAddr>>()
+                .map(|c| c.0.ip().to_string())
+                .unwrap_or_else(|| "lokal".into()),
+        ))
+    }
+}
+
+const HOUR: Duration = Duration::from_secs(3600);
+const TEN_MIN: Duration = Duration::from_secs(600);
+/// Pengiriman kode per alamat email per jam.
+const SENDS_PER_EMAIL_HOUR: usize = 5;
+/// Percobaan memasukkan kode per IP per 10 menit.
+const CHECKS_PER_IP_10MIN: usize = 30;
+
+const PURPOSE_VERIFY: &str = "verify";
+const PURPOSE_RESET: &str = "reset";
+const PURPOSE_EMAIL: &str = "email";
+
+fn too_many(msg: &str) -> Response {
+    api_error(StatusCode::TOO_MANY_REQUESTS, msg)
+}
+
+fn rate_ok(state: &AppState, key: String, max: usize, window: Duration) -> bool {
+    state.rate.allow(&key, max, window, Instant::now())
+}
+
+fn normalize_email(e: &str) -> String {
+    e.trim().to_lowercase()
+}
+
+/// Detik sampai kode baru boleh diminta (0 = boleh sekarang).
+fn resend_wait(state: &AppState, user_id: i64, purpose: &str) -> i64 {
+    match state.db.latest_email_code(user_id, purpose) {
+        Ok(Some(c)) if c.used_at.is_none() => {
+            (c.created_at + auth::OTP_RESEND_SECS - crate::db::now_secs()).max(0)
+        }
+        _ => 0,
+    }
+}
+
+/// Email berisi kode yang siap dikirim (kode sudah tersimpan di DB).
+struct PreparedCode {
+    code: String,
+    to: String,
+    subject: &'static str,
+    intro: String,
+}
+
+impl PreparedCode {
+    async fn send(self, state: &AppState) -> Result<String, String> {
+        state
+            .mailer
+            .send_code(&self.to, self.subject, &self.intro, &self.code)
+            .await
+            .map(|_| self.code)
+    }
+}
+
+/// Buat kode baru dan simpan hash-nya (sinkron, supaya jeda kirim ulang
+/// langsung berlaku untuk permintaan berikutnya). Email dikirim lewat `send`.
+fn prepare_code(
+    state: &AppState,
+    user: &UserRow,
+    purpose: &str,
+    email: &str,
+) -> Result<PreparedCode, String> {
+    let code = auth::new_otp();
+    state
+        .db
+        .new_email_code(
+            user.id,
+            purpose,
+            email,
+            &auth::otp_hash(user.id, purpose, &code),
+            auth::OTP_TTL_SECS,
+        )
+        .map_err(|e| e.to_string())?;
+    let (subject, intro) = match purpose {
+        PURPOSE_VERIFY => (
+            "Kode verifikasi akun Gather Rust",
+            format!(
+                "Halo {}, masukkan kode ini untuk mengaktifkan akun Gather Rust kamu (username: {}).",
+                user.display_name, user.username
+            ),
+        ),
+        PURPOSE_RESET => (
+            "Kode reset password Gather Rust",
+            format!(
+                "Halo {}, ada permintaan reset password untuk akun Gather Rust kamu (username: {}).",
+                user.display_name, user.username
+            ),
+        ),
+        _ => (
+            "Kode verifikasi email Gather Rust",
+            format!(
+                "Halo {}, masukkan kode ini untuk menautkan email ini ke akun Gather Rust kamu (username: {}).",
+                user.display_name, user.username
+            ),
+        ),
+    };
+    Ok(PreparedCode {
+        code,
+        to: email.to_string(),
+        subject,
+        intro,
+    })
+}
+
+/// Buat + kirim kode. `Ok(kode)` (kode hanya diteruskan ke klien bila
+/// `GR_DEV_EXPOSE_OTP` di mode dev).
+async fn issue_code(
+    state: &AppState,
+    user: &UserRow,
+    purpose: &str,
+    email: &str,
+) -> Result<String, String> {
+    prepare_code(state, user, purpose, email)?.send(state).await
+}
+
+fn pending_json(
+    state: &AppState,
+    username: &str,
+    email: &str,
+    code: Option<String>,
+) -> serde_json::Value {
+    let mut v = json!({
+        "pending": true,
+        "username": username,
+        "email": mail::mask_email(email),
+        "dev_mode": state.mailer.dev_mode(),
+        "resend_after": auth::OTP_RESEND_SECS,
+    });
+    if state.config.dev_expose_otp
+        && let Some(c) = code
+    {
+        v["dev_code"] = json!(c);
+    }
+    v
+}
+
+/// Periksa kode untuk pengguna + tujuan. Salah = percobaan bertambah.
+/// Benar = kode ditandai terpakai (sekali pakai) dan barisnya dikembalikan.
+fn check_code(
+    state: &AppState,
+    user_id: i64,
+    purpose: &str,
+    code: &str,
+) -> Result<crate::db::CodeRow, String> {
+    let generic = "kode salah atau sudah kedaluwarsa".to_string();
+    let Some(c) = state.db.latest_email_code(user_id, purpose).ok().flatten() else {
+        return Err(generic);
+    };
+    if c.used_at.is_some() || c.expires_at <= crate::db::now_secs() {
+        return Err("kode sudah kedaluwarsa atau sudah dipakai, minta kode baru".into());
+    }
+    if c.attempts >= auth::OTP_MAX_ATTEMPTS {
+        return Err("terlalu banyak percobaan salah, minta kode baru".into());
+    }
+    if !auth::hash_eq(&c.code_hash, &auth::otp_hash(user_id, purpose, code)) {
+        let _ = state.db.email_code_attempt(c.id);
+        let left = auth::OTP_MAX_ATTEMPTS - c.attempts - 1;
+        return Err(if left > 0 {
+            format!("kode salah (sisa {left} percobaan)")
+        } else {
+            "kode salah, kode ini hangus. Minta kode baru".into()
+        });
+    }
+    match state.db.use_email_code(c.id) {
+        Ok(true) => Ok(c),
+        _ => Err("kode sudah dipakai, minta kode baru".into()),
+    }
 }
 
 #[derive(Deserialize)]
@@ -208,9 +429,17 @@ struct RegisterReq {
     display_name: String,
     password: String,
     invite_code: String,
+    #[serde(default)]
+    email: String,
 }
 
-async fn register(State(state): State<AppState>, Json(req): Json<RegisterReq>) -> Response {
+/// Registrasi: akun dibuat `pending`, kode OTP dikirim ke email. Akun aktif
+/// (dan sesi dibuat) setelah `/api/register/verify` dengan kode yang benar.
+async fn register(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    Json(req): Json<RegisterReq>,
+) -> Response {
     let Some(expected) = state.config.invite_code.clone() else {
         return api_error(
             StatusCode::FORBIDDEN,
@@ -222,14 +451,65 @@ async fn register(State(state): State<AppState>, Json(req): Json<RegisterReq>) -
     }
     let username = req.username.trim().to_string();
     let display = req.display_name.trim().to_string();
+    let email = normalize_email(&req.email);
+    if email.is_empty() {
+        return api_error(StatusCode::BAD_REQUEST, "email wajib diisi");
+    }
     for check in [
         auth::validate_username(&username),
         auth::validate_display_name(&display),
         auth::validate_password(&req.password),
+        mail::validate_email(&email),
     ] {
         if let Err(e) = check {
             return api_error(StatusCode::BAD_REQUEST, e);
         }
+    }
+    if !rate_ok(
+        &state,
+        format!("send-ip:{ip}"),
+        state.config.otp_ip_limit,
+        HOUR,
+    ) {
+        return too_many("terlalu banyak permintaan dari alamat ini, coba lagi nanti");
+    }
+    match state.db.email_taken(&email, None) {
+        Ok(false) => {}
+        Ok(true) => return api_error(StatusCode::CONFLICT, "email sudah dipakai akun lain"),
+        Err(e) => {
+            tracing::error!("cek email gagal: {e}");
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "registrasi gagal");
+        }
+    }
+    // Username dipegang akun pending yang ditinggal? Boleh dipakai ulang bila
+    // emailnya sama, atau kode terakhirnya sudah lewat masa berlaku.
+    let existing = state.db.user_by_username(&username).ok().flatten();
+    if let Some(u) = &existing {
+        if !u.pending {
+            return api_error(StatusCode::CONFLICT, "username sudah dipakai");
+        }
+        let last = state
+            .db
+            .latest_email_code(u.id, PURPOSE_VERIFY)
+            .ok()
+            .flatten();
+        let stale = last
+            .as_ref()
+            .is_none_or(|c| c.expires_at <= crate::db::now_secs() || c.email == email);
+        if !stale {
+            return api_error(
+                StatusCode::CONFLICT,
+                "username ini sedang menunggu verifikasi email. Coba lagi 10 menit lagi atau pakai username lain",
+            );
+        }
+    }
+    if !rate_ok(
+        &state,
+        format!("send-email:{email}"),
+        SENDS_PER_EMAIL_HOUR,
+        HOUR,
+    ) {
+        return too_many("terlalu banyak kode dikirim ke email ini, coba lagi 1 jam lagi");
     }
     let pw = req.password.clone();
     let hash = match tokio::task::spawn_blocking(move || auth::hash_password(&pw)).await {
@@ -241,15 +521,387 @@ async fn register(State(state): State<AppState>, Json(req): Json<RegisterReq>) -
             );
         }
     };
-    let avatar = serde_json::to_string(&Avatar::default()).unwrap_or_default();
-    match state.db.create_user(&username, &display, &hash, &avatar) {
-        Ok(user) => with_session(&state, &user),
-        Err(CreateUserError::UsernameTaken) => {
-            api_error(StatusCode::CONFLICT, "username sudah dipakai")
+    let user = match existing {
+        Some(u) => match state.db.reuse_pending_user(u.id, &display, &hash) {
+            Ok(true) => state.db.user_by_id(u.id).ok().flatten(),
+            _ => None,
+        },
+        None => {
+            let avatar = serde_json::to_string(&Avatar::default()).unwrap_or_default();
+            match state
+                .db
+                .create_pending_user(&username, &display, &hash, &avatar)
+            {
+                Ok(u) => Some(u),
+                Err(CreateUserError::UsernameTaken) => {
+                    return api_error(StatusCode::CONFLICT, "username sudah dipakai");
+                }
+                Err(CreateUserError::Db(e)) => {
+                    tracing::error!("registrasi gagal: {e}");
+                    None
+                }
+            }
         }
-        Err(CreateUserError::Db(e)) => {
-            tracing::error!("registrasi gagal: {e}");
-            api_error(StatusCode::INTERNAL_SERVER_ERROR, "registrasi gagal")
+    };
+    let Some(user) = user else {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "registrasi gagal");
+    };
+    match issue_code(&state, &user, PURPOSE_VERIFY, &email).await {
+        Ok(code) => Json(pending_json(&state, &user.username, &email, Some(code))).into_response(),
+        Err(e) => {
+            tracing::error!("gagal mengirim OTP registrasi ke {email}: {e}");
+            api_error(
+                StatusCode::BAD_GATEWAY,
+                "akun dibuat tetapi email verifikasi gagal dikirim. Coba \"Kirim ulang kode\" sebentar lagi",
+            )
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct VerifyReq {
+    username: String,
+    code: String,
+}
+
+async fn register_verify(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    Json(req): Json<VerifyReq>,
+) -> Response {
+    if !rate_ok(
+        &state,
+        format!("check-ip:{ip}"),
+        CHECKS_PER_IP_10MIN,
+        TEN_MIN,
+    ) {
+        return too_many("terlalu banyak percobaan, coba lagi 10 menit lagi");
+    }
+    let Some(user) = state
+        .db
+        .user_by_username(req.username.trim())
+        .ok()
+        .flatten()
+    else {
+        return api_error(StatusCode::BAD_REQUEST, "kode salah atau sudah kedaluwarsa");
+    };
+    if !user.pending {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "akun ini sudah aktif, silakan masuk",
+        );
+    }
+    let code = match check_code(&state, user.id, PURPOSE_VERIFY, &req.code) {
+        Ok(c) => c,
+        Err(e) => return api_error(StatusCode::BAD_REQUEST, &e),
+    };
+    match state.db.activate_user(user.id, &code.email) {
+        Ok(u) => {
+            tracing::info!("akun {} aktif (email terverifikasi)", u.username);
+            with_session(&state, &u)
+        }
+        Err(EmailError::Taken) => api_error(
+            StatusCode::CONFLICT,
+            "email ini baru saja dipakai akun lain. Daftar ulang dengan email lain",
+        ),
+        Err(EmailError::Db(e)) => {
+            tracing::error!("aktivasi gagal: {e}");
+            api_error(StatusCode::INTERNAL_SERVER_ERROR, "aktivasi gagal")
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct ResendReq {
+    username: String,
+}
+
+async fn register_resend(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    Json(req): Json<ResendReq>,
+) -> Response {
+    if !rate_ok(
+        &state,
+        format!("send-ip:{ip}"),
+        state.config.otp_ip_limit,
+        HOUR,
+    ) {
+        return too_many("terlalu banyak permintaan dari alamat ini, coba lagi nanti");
+    }
+    let user = state
+        .db
+        .user_by_username(req.username.trim())
+        .ok()
+        .flatten()
+        .filter(|u| u.pending);
+    let last = user.as_ref().and_then(|u| {
+        state
+            .db
+            .latest_email_code(u.id, PURPOSE_VERIFY)
+            .ok()
+            .flatten()
+    });
+    let (Some(user), Some(last)) = (user, last) else {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "tidak ada pendaftaran yang menunggu verifikasi untuk username ini",
+        );
+    };
+    let wait = resend_wait(&state, user.id, PURPOSE_VERIFY);
+    if wait > 0 {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "error": format!("tunggu {wait} detik lagi sebelum kirim ulang"), "retry_after": wait })),
+        )
+            .into_response();
+    }
+    if !rate_ok(
+        &state,
+        format!("send-email:{}", last.email),
+        SENDS_PER_EMAIL_HOUR,
+        HOUR,
+    ) {
+        return too_many("terlalu banyak kode dikirim ke email ini, coba lagi 1 jam lagi");
+    }
+    match issue_code(&state, &user, PURPOSE_VERIFY, &last.email).await {
+        Ok(code) => Json(pending_json(
+            &state,
+            &user.username,
+            &last.email,
+            Some(code),
+        ))
+        .into_response(),
+        Err(e) => {
+            tracing::error!("gagal mengirim ulang OTP ke {}: {e}", last.email);
+            api_error(
+                StatusCode::BAD_GATEWAY,
+                "email gagal dikirim, coba lagi sebentar lagi",
+            )
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct ForgotReq {
+    email: String,
+}
+
+/// Lupa password: selalu menjawab sama (tidak membocorkan apakah email terdaftar).
+async fn password_forgot(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    Json(req): Json<ForgotReq>,
+) -> Response {
+    let email = normalize_email(&req.email);
+    if let Err(e) = mail::validate_email(&email) {
+        return api_error(StatusCode::BAD_REQUEST, e);
+    }
+    if !rate_ok(
+        &state,
+        format!("send-ip:{ip}"),
+        state.config.otp_ip_limit,
+        HOUR,
+    ) {
+        return too_many("terlalu banyak permintaan dari alamat ini, coba lagi nanti");
+    }
+    let mut body = json!({
+        "ok": true,
+        "dev_mode": state.mailer.dev_mode(),
+        "message": "Bila email itu terdaftar, kode reset sudah dikirim. Cek kotak masuk (dan folder spam).",
+    });
+    let user = state.db.user_by_email(&email).ok().flatten();
+    // Batas per email & jeda kirim ulang diterapkan diam-diam (respons tetap sama).
+    let Some(user) = user.filter(|u| {
+        resend_wait(&state, u.id, PURPOSE_RESET) == 0
+            && rate_ok(
+                &state,
+                format!("send-email:{email}"),
+                SENDS_PER_EMAIL_HOUR,
+                HOUR,
+            )
+    }) else {
+        return Json(body).into_response();
+    };
+    let prepared = match prepare_code(&state, &user, PURPOSE_RESET, &email) {
+        Ok(p) => p,
+        Err(e) => {
+            tracing::error!("gagal membuat kode reset: {e}");
+            return Json(body).into_response();
+        }
+    };
+    if state.config.dev_expose_otp {
+        if let Ok(code) = prepared.send(&state).await {
+            body["dev_code"] = json!(code);
+        }
+    } else {
+        // Kirim di latar supaya lama respons tidak membedakan email terdaftar / tidak.
+        let st = state.clone();
+        tokio::spawn(async move {
+            if let Err(e) = prepared.send(&st).await {
+                tracing::error!("gagal mengirim kode reset ke {email}: {e}");
+            }
+        });
+    }
+    Json(body).into_response()
+}
+
+#[derive(Deserialize)]
+struct ResetReq {
+    email: String,
+    code: String,
+    password: String,
+}
+
+async fn password_reset(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    Json(req): Json<ResetReq>,
+) -> Response {
+    if !rate_ok(
+        &state,
+        format!("check-ip:{ip}"),
+        CHECKS_PER_IP_10MIN,
+        TEN_MIN,
+    ) {
+        return too_many("terlalu banyak percobaan, coba lagi 10 menit lagi");
+    }
+    if let Err(e) = auth::validate_password(&req.password) {
+        return api_error(StatusCode::BAD_REQUEST, e);
+    }
+    let email = normalize_email(&req.email);
+    let Some(user) = state.db.user_by_email(&email).ok().flatten() else {
+        return api_error(StatusCode::BAD_REQUEST, "kode salah atau sudah kedaluwarsa");
+    };
+    if let Err(e) = check_code(&state, user.id, PURPOSE_RESET, &req.code) {
+        return api_error(StatusCode::BAD_REQUEST, &e);
+    }
+    let pw = req.password.clone();
+    let hash = match tokio::task::spawn_blocking(move || auth::hash_password(&pw)).await {
+        Ok(Ok(h)) => h,
+        _ => {
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "gagal memproses password",
+            );
+        }
+    };
+    if let Err(e) = state.db.set_password(user.id, &hash) {
+        tracing::error!("reset password gagal: {e}");
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "reset password gagal");
+    }
+    let revoked = state.db.revoke_user_sessions(user.id).unwrap_or(0);
+    state.limiter.success(&user.username);
+    let _ = state.db.audit(
+        Some(user.id),
+        "password_reset",
+        &format!("lewat email · {revoked} sesi dicabut"),
+    );
+    Json(json!({ "ok": true, "username": user.username })).into_response()
+}
+
+#[derive(Deserialize)]
+struct MeEmailReq {
+    email: String,
+}
+
+/// Akun lama (tanpa email) / ganti email: kirim OTP ke alamat baru.
+async fn me_email(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
+    Json(req): Json<MeEmailReq>,
+) -> Response {
+    let Some((user, _)) = current_user(&state, &headers) else {
+        return api_error(StatusCode::UNAUTHORIZED, "belum masuk");
+    };
+    let email = normalize_email(&req.email);
+    if let Err(e) = mail::validate_email(&email) {
+        return api_error(StatusCode::BAD_REQUEST, e);
+    }
+    if user.email.as_deref() == Some(email.as_str()) {
+        return api_error(StatusCode::BAD_REQUEST, "itu sudah email akunmu");
+    }
+    if state.db.email_taken(&email, Some(user.id)).unwrap_or(true) {
+        return api_error(StatusCode::CONFLICT, "email sudah dipakai akun lain");
+    }
+    let wait = resend_wait(&state, user.id, PURPOSE_EMAIL);
+    if wait > 0 {
+        return (
+            StatusCode::TOO_MANY_REQUESTS,
+            Json(json!({ "error": format!("tunggu {wait} detik lagi sebelum minta kode baru"), "retry_after": wait })),
+        )
+            .into_response();
+    }
+    if !rate_ok(
+        &state,
+        format!("send-ip:{ip}"),
+        state.config.otp_ip_limit,
+        HOUR,
+    ) || !rate_ok(
+        &state,
+        format!("send-email:{email}"),
+        SENDS_PER_EMAIL_HOUR,
+        HOUR,
+    ) {
+        return too_many("terlalu banyak kode dikirim, coba lagi nanti");
+    }
+    match issue_code(&state, &user, PURPOSE_EMAIL, &email).await {
+        Ok(code) => {
+            let mut v = pending_json(&state, &user.username, &email, Some(code));
+            v["pending"] = json!(false);
+            Json(v).into_response()
+        }
+        Err(e) => {
+            tracing::error!("gagal mengirim OTP email ke {email}: {e}");
+            api_error(
+                StatusCode::BAD_GATEWAY,
+                "email gagal dikirim, coba lagi sebentar lagi",
+            )
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct CodeReq {
+    code: String,
+}
+
+async fn me_email_verify(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    ClientIp(ip): ClientIp,
+    Json(req): Json<CodeReq>,
+) -> Response {
+    let Some((user, _)) = current_user(&state, &headers) else {
+        return api_error(StatusCode::UNAUTHORIZED, "belum masuk");
+    };
+    if !rate_ok(
+        &state,
+        format!("check-ip:{ip}"),
+        CHECKS_PER_IP_10MIN,
+        TEN_MIN,
+    ) {
+        return too_many("terlalu banyak percobaan, coba lagi 10 menit lagi");
+    }
+    let code = match check_code(&state, user.id, PURPOSE_EMAIL, &req.code) {
+        Ok(c) => c,
+        Err(e) => return api_error(StatusCode::BAD_REQUEST, &e),
+    };
+    match state.db.set_user_email(user.id, &code.email) {
+        Ok(()) => {
+            let _ = state
+                .db
+                .audit(Some(user.id), "email_set", &mail::mask_email(&code.email));
+            match state.db.user_by_id(user.id).ok().flatten() {
+                Some(u) => Json(json!({ "user": user_json(&u) })).into_response(),
+                None => api_error(StatusCode::INTERNAL_SERVER_ERROR, "gagal"),
+            }
+        }
+        Err(EmailError::Taken) => api_error(StatusCode::CONFLICT, "email sudah dipakai akun lain"),
+        Err(EmailError::Db(e)) => {
+            tracing::error!("simpan email gagal: {e}");
+            api_error(StatusCode::INTERNAL_SERVER_ERROR, "gagal menyimpan email")
         }
     }
 }
@@ -281,6 +933,27 @@ async fn login(State(state): State<AppState>, Json(req): Json<LoginReq>) -> Resp
     .await
     .unwrap_or(false);
     match (ok, user) {
+        (true, Some(u)) if u.pending => {
+            state.limiter.success(&username);
+            let email = state
+                .db
+                .latest_email_code(u.id, PURPOSE_VERIFY)
+                .ok()
+                .flatten()
+                .map(|c| mail::mask_email(&c.email))
+                .unwrap_or_default();
+            (
+                StatusCode::FORBIDDEN,
+                Json(json!({
+                    "error": "akun belum aktif: masukkan kode OTP yang dikirim ke email saat mendaftar",
+                    "need_verify": true,
+                    "username": u.username,
+                    "email": email,
+                    "dev_mode": state.mailer.dev_mode(),
+                })),
+            )
+                .into_response()
+        }
         (true, Some(u)) => {
             state.limiter.success(&username);
             with_session(&state, &u)

@@ -62,7 +62,35 @@ const MIGRATIONS: &[(i64, &str)] = &[
     ),
     // Tahap 2: foto wajah avatar (nama file di data/photos). Aditif.
     (2, "ALTER TABLE users ADD COLUMN photo TEXT;"),
+    // Tahap 4: email + verifikasi + kode OTP (daftar / reset password / ganti
+    // email). Aditif: akun lama tetap aktif (pending = 0) tanpa email.
+    (
+        3,
+        r#"
+    ALTER TABLE users ADD COLUMN email TEXT;
+    ALTER TABLE users ADD COLUMN email_verified_at INTEGER;
+    ALTER TABLE users ADD COLUMN pending INTEGER NOT NULL DEFAULT 0;
+    CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email COLLATE NOCASE) WHERE email IS NOT NULL;
+    CREATE TABLE IF NOT EXISTS email_codes (
+        id            INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id       INTEGER NOT NULL REFERENCES users(id),
+        purpose       TEXT NOT NULL,
+        email         TEXT NOT NULL,
+        code_hash     TEXT NOT NULL,
+        created_at    INTEGER NOT NULL,
+        expires_at    INTEGER NOT NULL,
+        attempts      INTEGER NOT NULL DEFAULT 0,
+        used_at       INTEGER,
+        superseded_at INTEGER
+    );
+    CREATE INDEX IF NOT EXISTS email_codes_user ON email_codes(user_id, purpose);
+    "#,
+    ),
 ];
+
+/// Kolom `users` yang dibaca `map_user` (urutan penting).
+const USER_COLS: &str =
+    "id, username, display_name, password_hash, is_admin, avatar_json, photo, email, pending";
 
 pub fn now_secs() -> i64 {
     SystemTime::now()
@@ -85,12 +113,35 @@ pub struct UserRow {
     pub is_admin: bool,
     pub avatar_json: Option<String>,
     pub photo: Option<String>,
+    /// Email terverifikasi (akun lama dari Tahap 1–3 bisa `None`).
+    pub email: Option<String>,
+    /// Akun baru yang belum memasukkan OTP: belum bisa masuk.
+    pub pending: bool,
 }
 
 #[derive(Debug)]
 pub enum CreateUserError {
     UsernameTaken,
     Db(rusqlite::Error),
+}
+
+/// Kode OTP terakhir (yang belum digantikan) untuk satu pengguna + tujuan.
+#[derive(Debug, Clone)]
+pub struct CodeRow {
+    pub id: i64,
+    pub email: String,
+    pub code_hash: String,
+    pub created_at: i64,
+    pub expires_at: i64,
+    pub attempts: i64,
+    pub used_at: Option<i64>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum EmailError {
+    /// Email sudah dipakai akun aktif lain.
+    Taken,
+    Db(String),
 }
 
 fn current_version(conn: &Connection) -> rusqlite::Result<i64> {
@@ -120,18 +171,50 @@ impl Db {
         })
     }
 
+    #[cfg(test)]
+    fn open_file_for_tests(path: &Path) -> Db {
+        Db {
+            conn: Arc::new(Mutex::new(Connection::open(path).unwrap())),
+        }
+    }
+
     fn with<T>(&self, f: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> rusqlite::Result<T> {
         let conn = self.conn.lock().unwrap_or_else(|p| p.into_inner());
         f(&conn)
     }
 
-    /// Buat pengguna. Pengguna pertama otomatis admin (dicek di transaksi yang sama).
+    /// Buat pengguna aktif. Pengguna pertama otomatis admin (dicek di transaksi
+    /// yang sama). Dipakai tes; registrasi lewat web memakai `create_pending_user`.
     pub fn create_user(
         &self,
         username: &str,
         display_name: &str,
         password_hash: &str,
         avatar_json: &str,
+    ) -> Result<UserRow, CreateUserError> {
+        self.insert_user(username, display_name, password_hash, avatar_json, false)
+    }
+
+    /// Registrasi baru: akun `pending` (belum bisa masuk, bukan admin) sampai OTP
+    /// email benar. Bila username dipegang akun pending lain, akun pending itu
+    /// boleh dipakai ulang (lihat `reuse_pending_user`), bukan dihapus.
+    pub fn create_pending_user(
+        &self,
+        username: &str,
+        display_name: &str,
+        password_hash: &str,
+        avatar_json: &str,
+    ) -> Result<UserRow, CreateUserError> {
+        self.insert_user(username, display_name, password_hash, avatar_json, true)
+    }
+
+    fn insert_user(
+        &self,
+        username: &str,
+        display_name: &str,
+        password_hash: &str,
+        avatar_json: &str,
+        pending: bool,
     ) -> Result<UserRow, CreateUserError> {
         let mut conn = self.conn.lock().unwrap_or_else(|p| p.into_inner());
         let tx = conn.transaction().map_err(CreateUserError::Db)?;
@@ -148,18 +231,28 @@ impl Db {
             return Err(CreateUserError::UsernameTaken);
         }
         let count: i64 = tx
-            .query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))
+            .query_row("SELECT COUNT(*) FROM users WHERE pending = 0", [], |r| {
+                r.get(0)
+            })
             .map_err(CreateUserError::Db)?;
-        let is_admin = count == 0;
+        // Akun pending menjadi admin saat diaktifkan (bila saat itu belum ada akun aktif).
+        let is_admin = count == 0 && !pending;
         tx.execute(
-            "INSERT INTO users (username, display_name, password_hash, is_admin, avatar_json, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![username, display_name, password_hash, is_admin as i64, avatar_json, now_secs()],
+            "INSERT INTO users (username, display_name, password_hash, is_admin, avatar_json, created_at, pending) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+            params![username, display_name, password_hash, is_admin as i64, avatar_json, now_secs(), pending as i64],
         )
         .map_err(CreateUserError::Db)?;
         let id = tx.last_insert_rowid();
+        let detail = if pending {
+            "menunggu verifikasi email"
+        } else if is_admin {
+            "admin pertama"
+        } else {
+            ""
+        };
         tx.execute(
             "INSERT INTO audit_log (ts, user_id, action, detail) VALUES (?1, ?2, 'register', ?3)",
-            params![now_secs(), id, if is_admin { "admin pertama" } else { "" }],
+            params![now_secs(), id, detail],
         )
         .map_err(CreateUserError::Db)?;
         tx.commit().map_err(CreateUserError::Db)?;
@@ -171,6 +264,8 @@ impl Db {
             is_admin,
             avatar_json: Some(avatar_json.to_string()),
             photo: None,
+            email: None,
+            pending,
         })
     }
 
@@ -183,13 +278,15 @@ impl Db {
             is_admin: r.get::<_, i64>(4)? != 0,
             avatar_json: r.get(5)?,
             photo: r.get(6)?,
+            email: r.get(7)?,
+            pending: r.get::<_, i64>(8)? != 0,
         })
     }
 
     pub fn user_by_username(&self, username: &str) -> rusqlite::Result<Option<UserRow>> {
         self.with(|c| {
             c.query_row(
-                "SELECT id, username, display_name, password_hash, is_admin, avatar_json, photo FROM users WHERE username = ?1",
+                &format!("SELECT {USER_COLS} FROM users WHERE username = ?1"),
                 [username],
                 Self::map_user,
             )
@@ -200,7 +297,7 @@ impl Db {
     pub fn user_by_id(&self, id: i64) -> rusqlite::Result<Option<UserRow>> {
         self.with(|c| {
             c.query_row(
-                "SELECT id, username, display_name, password_hash, is_admin, avatar_json, photo FROM users WHERE id = ?1",
+                &format!("SELECT {USER_COLS} FROM users WHERE id = ?1"),
                 [id],
                 Self::map_user,
             )
@@ -255,9 +352,9 @@ impl Db {
     pub fn session_user(&self, token_hash: &str) -> rusqlite::Result<Option<UserRow>> {
         self.with(|c| {
             c.query_row(
-                "SELECT u.id, u.username, u.display_name, u.password_hash, u.is_admin, u.avatar_json, u.photo
+                "SELECT u.id, u.username, u.display_name, u.password_hash, u.is_admin, u.avatar_json, u.photo, u.email, u.pending
                  FROM sessions s JOIN users u ON u.id = s.user_id
-                 WHERE s.token_hash = ?1 AND s.revoked_at IS NULL AND s.expires_at > ?2",
+                 WHERE s.token_hash = ?1 AND s.revoked_at IS NULL AND s.expires_at > ?2 AND u.pending = 0",
                 params![token_hash, now_secs()],
                 Self::map_user,
             )
@@ -273,6 +370,217 @@ impl Db {
                 params![now_secs(), token_hash],
             )
             .map(|_| ())
+        })
+    }
+
+    /// Salinan database yang konsisten walau server sedang jalan (`VACUUM INTO`).
+    /// File tujuan tidak boleh sudah ada.
+    pub fn backup_to(&self, path: &Path) -> Result<(), String> {
+        if path.exists() {
+            return Err(format!("{} sudah ada", path.display()));
+        }
+        let p = path.to_string_lossy().to_string();
+        self.with(|c| c.execute("VACUUM INTO ?1", [p]).map(|_| ()))
+            .map_err(|e| e.to_string())
+    }
+
+    /// Cabut semua sesi aktif satu pengguna (setelah reset password). UPDATE, bukan DELETE.
+    pub fn revoke_user_sessions(&self, user_id: i64) -> rusqlite::Result<usize> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE sessions SET revoked_at = ?1 WHERE user_id = ?2 AND revoked_at IS NULL",
+                params![now_secs(), user_id],
+            )
+        })
+    }
+
+    /// Akun aktif dengan email ini (tanpa beda huruf besar/kecil).
+    pub fn user_by_email(&self, email: &str) -> rusqlite::Result<Option<UserRow>> {
+        self.with(|c| {
+            c.query_row(
+                &format!(
+                    "SELECT {USER_COLS} FROM users WHERE email = ?1 COLLATE NOCASE AND pending = 0"
+                ),
+                [email],
+                Self::map_user,
+            )
+            .optional()
+        })
+    }
+
+    /// Apakah email dipakai akun lain (selain `except`).
+    pub fn email_taken(&self, email: &str, except: Option<i64>) -> rusqlite::Result<bool> {
+        self.with(|c| {
+            c.query_row(
+                "SELECT 1 FROM users WHERE email = ?1 COLLATE NOCASE AND id != ?2",
+                params![email, except.unwrap_or(-1)],
+                |_| Ok(true),
+            )
+            .optional()
+            .map(|x| x.unwrap_or(false))
+        })
+    }
+
+    /// Registrasi ulang di atas akun pending yang ditinggal: ganti nama/password.
+    pub fn reuse_pending_user(
+        &self,
+        id: i64,
+        display_name: &str,
+        password_hash: &str,
+    ) -> rusqlite::Result<bool> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE users SET display_name = ?1, password_hash = ?2, created_at = ?3 WHERE id = ?4 AND pending = 1",
+                params![display_name, password_hash, now_secs(), id],
+            )
+            .map(|n| n == 1)
+        })
+    }
+
+    /// Aktifkan akun pending setelah OTP benar: set email terverifikasi. Admin
+    /// bila belum ada akun aktif lain (pengguna pertama). Transaksi tunggal.
+    pub fn activate_user(&self, id: i64, email: &str) -> Result<UserRow, EmailError> {
+        let dbe = |e: rusqlite::Error| EmailError::Db(e.to_string());
+        {
+            let mut conn = self.conn.lock().unwrap_or_else(|p| p.into_inner());
+            let tx = conn.transaction().map_err(dbe)?;
+            let taken = tx
+                .query_row(
+                    "SELECT 1 FROM users WHERE email = ?1 COLLATE NOCASE AND id != ?2",
+                    params![email, id],
+                    |_| Ok(true),
+                )
+                .optional()
+                .map_err(dbe)?
+                .unwrap_or(false);
+            if taken {
+                return Err(EmailError::Taken);
+            }
+            let active: i64 = tx
+                .query_row("SELECT COUNT(*) FROM users WHERE pending = 0", [], |r| {
+                    r.get(0)
+                })
+                .map_err(dbe)?;
+            let now = now_secs();
+            tx.execute(
+                "UPDATE users SET pending = 0, email = ?1, email_verified_at = ?2, is_admin = CASE WHEN ?3 THEN 1 ELSE is_admin END WHERE id = ?4",
+                params![email, now, active == 0, id],
+            )
+            .map_err(dbe)?;
+            tx.execute(
+                "INSERT INTO audit_log (ts, user_id, action, detail) VALUES (?1, ?2, 'email_verified', ?3)",
+                params![now, id, if active == 0 { "akun aktif · admin pertama" } else { "akun aktif" }],
+            )
+            .map_err(dbe)?;
+            tx.commit().map_err(dbe)?;
+        }
+        self.user_by_id(id)
+            .map_err(dbe)?
+            .ok_or_else(|| EmailError::Db("pengguna hilang".into()))
+    }
+
+    /// Akun aktif melengkapi / mengganti email (setelah OTP benar).
+    pub fn set_user_email(&self, id: i64, email: &str) -> Result<(), EmailError> {
+        let dbe = |e: rusqlite::Error| EmailError::Db(e.to_string());
+        if self.email_taken(email, Some(id)).map_err(dbe)? {
+            return Err(EmailError::Taken);
+        }
+        self.with(|c| {
+            c.execute(
+                "UPDATE users SET email = ?1, email_verified_at = ?2 WHERE id = ?3",
+                params![email, now_secs(), id],
+            )
+        })
+        .map_err(|e| {
+            // Balapan dengan akun lain yang baru saja memakai email yang sama.
+            if matches!(e, rusqlite::Error::SqliteFailure(ref f, _) if f.code == rusqlite::ErrorCode::ConstraintViolation) {
+                EmailError::Taken
+            } else {
+                dbe(e)
+            }
+        })?;
+        Ok(())
+    }
+
+    pub fn set_password(&self, id: i64, password_hash: &str) -> rusqlite::Result<()> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE users SET password_hash = ?1 WHERE id = ?2",
+                params![password_hash, id],
+            )
+            .map(|_| ())
+        })
+    }
+
+    /// Simpan kode OTP baru. Kode lama yang belum dipakai untuk tujuan yang
+    /// sama ditandai `superseded_at` (tidak dihapus).
+    pub fn new_email_code(
+        &self,
+        user_id: i64,
+        purpose: &str,
+        email: &str,
+        code_hash: &str,
+        ttl_secs: i64,
+    ) -> rusqlite::Result<()> {
+        let now = now_secs();
+        self.with(|c| {
+            c.execute(
+                "UPDATE email_codes SET superseded_at = ?1 WHERE user_id = ?2 AND purpose = ?3 AND used_at IS NULL AND superseded_at IS NULL",
+                params![now, user_id, purpose],
+            )?;
+            c.execute(
+                "INSERT INTO email_codes (user_id, purpose, email, code_hash, created_at, expires_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![user_id, purpose, email, code_hash, now, now + ttl_secs],
+            )
+            .map(|_| ())
+        })
+    }
+
+    /// Kode terbaru (belum digantikan) untuk pengguna + tujuan.
+    pub fn latest_email_code(
+        &self,
+        user_id: i64,
+        purpose: &str,
+    ) -> rusqlite::Result<Option<CodeRow>> {
+        self.with(|c| {
+            c.query_row(
+                "SELECT id, email, code_hash, created_at, expires_at, attempts, used_at FROM email_codes
+                 WHERE user_id = ?1 AND purpose = ?2 AND superseded_at IS NULL ORDER BY id DESC LIMIT 1",
+                params![user_id, purpose],
+                |r| {
+                    Ok(CodeRow {
+                        id: r.get(0)?,
+                        email: r.get(1)?,
+                        code_hash: r.get(2)?,
+                        created_at: r.get(3)?,
+                        expires_at: r.get(4)?,
+                        attempts: r.get(5)?,
+                        used_at: r.get(6)?,
+                    })
+                },
+            )
+            .optional()
+        })
+    }
+
+    pub fn email_code_attempt(&self, code_id: i64) -> rusqlite::Result<()> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE email_codes SET attempts = attempts + 1 WHERE id = ?1",
+                [code_id],
+            )
+            .map(|_| ())
+        })
+    }
+
+    /// Tandai kode terpakai. `false` bila sudah terpakai (sekali pakai).
+    pub fn use_email_code(&self, code_id: i64) -> rusqlite::Result<bool> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE email_codes SET used_at = ?1 WHERE id = ?2 AND used_at IS NULL",
+                params![now_secs(), code_id],
+            )
+            .map(|n| n == 1)
         })
     }
 
@@ -591,5 +899,93 @@ mod tests {
             .with(|c| c.query_row("SELECT COUNT(*) FROM sessions", [], |r| r.get(0)))
             .unwrap();
         assert_eq!(rows, 2, "baris sesi tidak dihapus");
+    }
+
+    #[test]
+    fn upgrade_from_stage2_db_keeps_accounts_active_without_email() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let conn = Connection::open(dir.path().join("gather.sqlite")).unwrap();
+            migrate_with(&conn, &MIGRATIONS[..2], None).unwrap();
+            conn.execute(
+                "INSERT INTO users (username, display_name, password_hash, is_admin, created_at, photo) VALUES ('lama', 'Lama', 'h', 1, 0, '1-ab.jpg')",
+                [],
+            )
+            .unwrap();
+        }
+        let db = Db::open(dir.path()).unwrap();
+        let u = db.user_by_username("lama").unwrap().unwrap();
+        assert!(!u.pending && u.email.is_none() && u.is_admin);
+        assert_eq!(u.photo.as_deref(), Some("1-ab.jpg"));
+        let n = std::fs::read_dir(dir.path().join("backups"))
+            .unwrap()
+            .count();
+        assert_eq!(n, 1, "backup dibuat sebelum migrasi 3");
+        db.set_user_email(u.id, "lama@contoh.test").unwrap();
+        assert_eq!(
+            db.user_by_email("LAMA@contoh.test").unwrap().unwrap().id,
+            u.id
+        );
+    }
+
+    #[test]
+    fn pending_user_becomes_admin_only_if_first_active_and_email_unique() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(dir.path()).unwrap();
+        let a = db.create_pending_user("a", "A", "h", "{}").unwrap();
+        let b = db.create_pending_user("b", "B", "h", "{}").unwrap();
+        assert!(a.pending && !a.is_admin);
+        // Akun pending tidak bisa dipakai lewat sesi.
+        db.create_session("ta", a.id, 3600).unwrap();
+        assert!(db.session_user("ta").unwrap().is_none());
+        assert!(db.user_by_email("a@x.test").unwrap().is_none());
+        let b = db.activate_user(b.id, "b@x.test").unwrap();
+        assert!(b.is_admin && !b.pending, "aktif pertama = admin");
+        assert!(matches!(
+            db.activate_user(a.id, "B@x.test"),
+            Err(EmailError::Taken)
+        ));
+        let a = db.activate_user(a.id, "a@x.test").unwrap();
+        assert!(!a.is_admin);
+        assert!(db.session_user("ta").unwrap().is_some());
+        assert_eq!(db.set_user_email(a.id, "b@x.test"), Err(EmailError::Taken));
+    }
+
+    #[test]
+    fn email_codes_superseded_and_single_use_without_delete() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(dir.path()).unwrap();
+        let u = db.create_user("a", "A", "h", "{}").unwrap();
+        db.new_email_code(u.id, "reset", "a@x.test", "h1", 600)
+            .unwrap();
+        db.new_email_code(u.id, "reset", "a@x.test", "h2", 600)
+            .unwrap();
+        let c = db.latest_email_code(u.id, "reset").unwrap().unwrap();
+        assert_eq!(c.code_hash, "h2");
+        db.email_code_attempt(c.id).unwrap();
+        assert!(db.use_email_code(c.id).unwrap());
+        assert!(!db.use_email_code(c.id).unwrap(), "sekali pakai");
+        let c = db.latest_email_code(u.id, "reset").unwrap().unwrap();
+        assert_eq!((c.attempts, c.used_at.is_some()), (1, true));
+        let rows: i64 = db
+            .with(|c| c.query_row("SELECT COUNT(*) FROM email_codes", [], |r| r.get(0)))
+            .unwrap();
+        assert_eq!(rows, 2, "kode lama tidak dihapus");
+        db.create_session("t1", u.id, 3600).unwrap();
+        db.create_session("t2", u.id, 3600).unwrap();
+        assert_eq!(db.revoke_user_sessions(u.id).unwrap(), 2);
+        assert!(db.session_user("t1").unwrap().is_none());
+    }
+
+    #[test]
+    fn online_backup_copies_data() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(dir.path()).unwrap();
+        db.create_user("a", "A", "h", "{}").unwrap();
+        let out = dir.path().join("salinan.sqlite");
+        db.backup_to(&out).unwrap();
+        assert!(db.backup_to(&out).is_err(), "tidak menimpa file yang ada");
+        let copy = Db::open_file_for_tests(&out);
+        assert!(copy.user_by_username("a").unwrap().is_some());
     }
 }

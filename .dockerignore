@@ -1,0 +1,10 @@
+.git
+.env
+data/
+backend/data/
+backend/target/
+frontend/node_modules/
+frontend/dist/
+*.pem
+*.key
+*.crt

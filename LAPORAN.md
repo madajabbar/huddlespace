@@ -470,3 +470,137 @@ Semua tes server memakai `GR_DATA_DIR` sementara di folder scratch, bukan `data/
 - [ ] Masuk Sudut Game → 🎮 Game → buat Duel Refleks. Teman bergabung, host klik Mulai. Tekan "TEKAN" setelah aba-aba; curi start ditandai.
 - [ ] Buat Ular Tangga untuk 2 orang: giliran bergantian, dadu, naik tangga, turun ular, ada pemenang di kotak 100.
 - [ ] Keluar dari Sudut Game saat bermain → keluar dari sesi, dan orang di luar Sudut Game tidak melihat panel game.
+
+### Commit
+
+Commit lokal ketiga: "Tahap 3: game party + papan, arena boxing, loncat/double jump, toa pengumuman". Tidak ada push.
+
+---
+
+## Tahap 4 — Auth email OTP, HTTPS lokal, Docker, start.bat (17 Desember 2026)
+
+### Yang selesai
+
+- **Daftar dengan email + OTP.**
+  - Form daftar sekarang meminta email.
+  - Akun dibuat `pending` (belum bisa masuk, belum admin). Server mengirim kode 6 digit lewat Resend, dan akun aktif plus langsung masuk setelah kode benar.
+  - Aturan kode: berlaku 10 menit, maks 5 kali salah (lalu hangus), kirim ulang dengan jeda 60 detik (tombol hitung mundur di UI), sekali pakai.
+  - Login ke akun yang belum verifikasi langsung membawa ke langkah OTP.
+  - Admin pertama ditentukan saat **aktivasi** (akun aktif pertama), bukan saat daftar.
+- **Lupa password.**
+  - Alurnya: tautan di layar Masuk → email → kode → password baru.
+  - Jawaban server identik untuk email terdaftar maupun tidak. Email dikirim di latar supaya lama respons juga tidak membedakan.
+  - Kode reset sekali pakai dan berlaku 10 menit. Setelah reset, semua sesi lama akun itu dicabut (UPDATE `revoked_at`, bukan DELETE), lalu username terisi otomatis di layar Masuk.
+- **Akun lama tanpa email** tetap bisa login. Setelah masuk muncul dialog "Lengkapi email akun" (bisa "Nanti saja" per sesi browser). Ganti/lengkapi email juga bisa lewat **Avatar → 📧 Email akun**, dengan verifikasi OTP ke alamat baru.
+- **Resend.**
+  - `RESEND_API_KEY` dan `RESEND_FROM` diambil dari `.env`. Pengiriman memakai HTTPS ke API Resend (ureq + rustls).
+  - **Mode dev** (tanpa key): email tidak dikirim, dan log server mencatat `[MODE DEV] Email ke … — …: kode OTP 123456`.
+  - UI menampilkan catatan mode dev di layar daftar, verifikasi, lupa password, dan dialog email.
+  - `.env.example` hanya berisi placeholder.
+- **Migrasi 3 (aditif) dengan backup otomatis sebelum migrasi:**
+  - kolom `users.email`, `email_verified_at`, `pending` (default 0, jadi akun lama tetap aktif);
+  - index unik email (tanpa beda huruf besar/kecil);
+  - tabel `email_codes`. Kode disimpan sebagai hash SHA-256 yang terikat ke akun + tujuan. Kode lama ditandai `superseded_at`/`used_at`, tidak dihapus.
+- **Rate limit** di memori:
+  - maks 5 kode per email per jam;
+  - `GR_OTP_IP_LIMIT` (default 20) permintaan kode per IP per jam;
+  - 30 percobaan kode per IP per 10 menit.
+  - IP diambil dari koneksi. `X-Forwarded-For` hanya dipercaya bila `GR_TRUST_PROXY=1`.
+- **HTTPS lokal langsung di server** (rustls, tanpa reverse proxy).
+  - `GR_TLS_AUTO=1` membuat **CA lokal** dan sertifikat server di `data/certs/`. Sertifikat server berlaku 2 tahun (di bawah batas 825 hari macOS) untuk localhost, 127.0.0.1, `GR_TLS_HOSTS`, IP LAN, dan nama komputer.
+  - Teman cukup mempercayai `ca.crt` sekali. Bila IP berubah, sertifikat server dibuat ulang dengan CA yang sama.
+  - Alternatifnya `GR_TLS_CERT`/`GR_TLS_KEY` manual.
+  - Cookie otomatis `Secure` saat HTTPS.
+- **Subperintah server:**
+  - `gather-rust gen-cert [--force]`;
+  - `gather-rust backup` (salinan konsisten `VACUUM INTO` ke `data/backups/manual-<waktu>.sqlite`, aman saat server jalan);
+  - `gather-rust healthcheck` (untuk Docker).
+- **Docker.**
+  - `Dockerfile` multi-stage: Node build frontend → Rust build release (dengan cache dependensi) → runtime `debian:bookworm-slim` dengan user non-root.
+  - `docker-compose.yml`: volume `gather-data` untuk data, `env_file: .env`, `restart: unless-stopped`, healthcheck, HTTPS otomatis.
+  - Ada juga `.dockerignore` (tidak menyalin `.env`, data, sertifikat).
+- **start.bat** (tanpa Docker): membuat `.env` dari contoh bila belum ada, cek cargo/npm, build frontend sekali, lalu `cargo run --release`.
+  - Tambahan `scripts\gen-cert.bat` dan `scripts\buka-firewall.bat` (netsh, Run as administrator).
+  - Skrip itu **tidak saya jalankan**, karena mengubah konfigurasi firewall sistem.
+- **README deploy lengkap:** prasyarat Docker, build/jalan/stop/update/log, backup, ganti kode undangan, cara mengisi `RESEND_API_KEY`, langkah mempercayai `ca.crt` di Windows/macOS/Firefox/HP, firewall, alamat yang dibagikan, dan troubleshooting (mic tidak nyala = hampir pasti bukan HTTPS).
+
+### Hasil tes
+
+Semua server uji memakai `GR_DATA_DIR` sementara di folder scratch. `data/gather.sqlite` milik Mada **tidak disentuh**.
+
+| Perintah | Hasil |
+|---|---|
+| `cargo test` | **120 unit + 13 integrasi lolos**. Tes baru: migrasi 3 dari DB Tahap 2 (akun lama tetap aktif tanpa email + backup), aktivasi pending & admin pertama, email unik, kode digantikan/sekali pakai tanpa DELETE, cabut semua sesi, backup online, OTP/hash/rate limit, validasi email, mode dev mailer, sertifikat (tanggal, dibuat/dipakai ulang, CA tetap saat host berubah, rantai + kunci cocok untuk rustls). Integrasi: daftar wajib email + OTP sebelum login, kode salah/hangus setelah 5x, jeda kirim ulang, email ganda ditolak, lupa password tidak membocorkan + reset mencabut sesi + sekali pakai, akun lama melengkapi email, batas per email |
+| `cargo clippy --all-targets` / `cargo fmt --check` | bersih |
+| `npm run build` | lolos |
+| `smoke.mjs --tour`, `smoke-t2.mjs`, `smoke-t3.mjs` | lolos (29 / 41 / 47), akun uji kini lewat alur OTP |
+| `scene-check`, `media-check`, `ui-check`, `game-check`, `t3-check` | lolos (ui 44, game 64, t3 61) |
+| `node frontend/scripts/auth-check.mjs` (baru) | **25/25.** `main.js` + `emailUi.js` asli di DOM tiruan ke server sungguhan: daftar → OTP salah → benar → masuk; login akun pending → langkah OTP; lupa password → reset → password lama ditolak → password baru masuk; dialog ganti email |
+| HTTPS (server uji `GR_TLS_AUTO=1`, port 8792) | `curl --cacert ca.crt` → `/api/health` 200, index 200. Node/OpenSSL dengan CA lokal: TLS 1.3 OK untuk `localhost` dan nama di SAN. Nama di luar SAN ditolak (`ERR_TLS_CERT_ALTNAME_INVALID`), dan tanpa CA ditolak (`SELF_SIGNED_CERT_IN_CHAIN`). Cookie sesi `Secure; HttpOnly; SameSite=Lax`. `smoke.mjs` lewat **https + wss** lolos. `healthcheck` exit 0 (port mati → 1). `backup` membuat file |
+| Log mode dev | baris `[MODE DEV] Email ke … kode OTP …` dan peringatan `RESEND_API_KEY kosong` muncul |
+| `start.bat` (lewat `cmd.exe`, dengan `GR_DATA_DIR`/`GR_PORT=8793` sementara supaya `data/` Mada tidak tersentuh) | build release 2m48s → server jalan → migrasi 1–3 di DB baru → `/api/health` 200, `/api/config` `email_dev_mode: true`. Proses lalu saya hentikan |
+
+### Temuan & perbaikan selama verifikasi
+
+- **Jeda kirim ulang bisa dilewati** dengan permintaan "lupa password" yang dikirim bersamaan: kode disimpan di tugas latar, jadi beberapa permintaan lolos sebelum kode pertama tercatat (tes batas per email menangkapnya: 4 email, bukan 1). Sekarang kode disimpan **sinkron** sebelum respons, dan hanya pengiriman email yang di latar.
+- **Server uji milik agen sebelumnya** masih berjalan di port 8788 (PID 13236, dimulai 16:44 dari `target/debug`) dan mengunci exe saat build. Proses itu saya hentikan, sesuai instruksi Mada untuk mematikan server uji 8788 sebelum build. Server Mada yang asli sudah dihentikan sebelumnya atas permintaan Mada.
+- **`curl` Windows (Schannel)** menolak CA lokal karena "revocation status unknown": CA lokal memang tidak punya daftar pencabutan. Verifikasi memakai `--ssl-no-revoke` (rantai + nama tetap diperiksa) dan Node/OpenSSL. Browser tidak memeriksa pencabutan untuk CA yang dipercayai secara lokal, tetapi ini termasuk checklist manual.
+
+### Keputusan yang saya ambil sendiri
+
+1. **OTP (bukan tautan) untuk reset password.** Kode 6 digit tidak butuh alamat publik server di email: IP LAN kantor bisa berubah, dan tautan `https://192.168…` di email membingungkan. Alurnya sama dengan OTP daftar.
+2. **TLS langsung di server** dengan CA lokal buatan program, bukan Caddy. Satu container, satu port, dan berjalan sama persis dengan/tanpa Docker. Kunci CA disimpan di `data/certs/ca.key` (rahasia, di volume) supaya sertifikat bisa dibuat ulang tanpa teman mempercayai ulang.
+3. **Penyedia kripto `ring`** (bukan aws-lc), supaya build di Windows/Docker tidak butuh CMake/NASM. Fungsi `ring::default_provider` ditandai deprecated oleh rustls karena belum mendukung algoritme pasca-kuantum, dan saya tandai `allow(deprecated)` dengan komentar. Ini aman untuk HTTPS LAN.
+4. **Username milik akun pending** boleh dipakai ulang (UPDATE baris pending, bukan hapus) bila emailnya sama atau kodenya sudah kedaluwarsa. Dengan begitu pendaftaran yang ditinggal tidak mengunci username selamanya.
+5. **Data Docker di named volume** `gather-data` (bukan bind mount `./data`), supaya izin file user non-root di Linux tidak bermasalah. Backup lewat `gather-rust backup` + `docker compose cp`.
+6. **`GR_DEV_EXPOSE_OTP=1`** (hanya berlaku di mode dev) menyertakan kode di respons API, khusus untuk skrip uji. Server mencetak peringatan keras saat opsi ini aktif, dan opsi ini tidak ada di `.env.example`.
+7. **Healthcheck dengan HTTPS** hanya memeriksa port hidup (tidak memverifikasi sertifikat dari dalam container). Tanpa TLS, healthcheck memanggil `/api/health`.
+8. **Tidak ada redirect HTTP→HTTPS** di port terpisah. Satu port 8788 saja, dan yang dibagikan adalah alamat `https://`.
+
+### Yang belum terverifikasi / batasan jujur
+
+- **Docker tidak terpasang di laptop ini** (`docker` tidak ditemukan), jadi `docker compose build/up` **belum pernah dijalankan**. `docker-compose.yml` lolos parse YAML. Langkah dalam Dockerfile meniru build yang sudah lolos di sini (`npm ci && npm run build`, `cargo build --release --locked`), dan perintah runtime (`gather-rust`, `healthcheck`, HTTPS otomatis, `backup`) sudah diuji sebagai exe Windows. Hal yang perlu dicek pertama kali di laptop kantor:
+  - build image di Linux (crate `ring`/`rusqlite bundled` butuh compiler C, dan ini tersedia di image `rust:1-bookworm`);
+  - healthcheck menjadi "healthy";
+  - izin tulis volume untuk user non-root;
+  - sertifikat memakai `GR_TLS_HOSTS`.
+- **Pengiriman email sungguhan lewat Resend belum diuji** karena tidak ada API key (dan memang tidak boleh ada di repo). Format permintaan mengikuti API Resend (`POST /emails`, Bearer key, `from/to/subject/text/html`). Bila gagal, log menulis "Resend menolak / tidak terjangkau: …" dan pengguna mendapat pesan untuk kirim ulang.
+- **Mempercayai `ca.crt`** di Windows/macOS/Firefox/HP dan tampilan gembok di browser sungguhan belum diuji, karena verifikasi memakai curl/Node. Ini ada di checklist.
+- **`buka-firewall.bat`** tidak saya jalankan, karena mengubah konfigurasi firewall sistem. **`gen-cert.bat`** hanya memanggil subperintah `gen-cert` yang sudah diuji. `start.bat` sudah dijalankan (lihat tabel), tetapi alur "pertama kali tanpa `.env`" (membuat `.env` lalu membuka Notepad) tidak diuji, karena `.env` Mada sudah ada dan tidak boleh saya timpa.
+- **Rate limit** ada di memori, jadi reset saat server restart. Cukup untuk satu kantor.
+
+### Checklist manual untuk Mada / Moona
+
+**Lokal tanpa Docker (laptop Mada):**
+
+- [ ] `start.bat` → `.env` terbuka bila belum ada → isi kode undangan → `start.bat` lagi → server jalan.
+- [ ] Daftar akun baru dengan email (tanpa `RESEND_API_KEY`) → layar menampilkan catatan mode dev → kode ada di jendela server → masukkan → masuk kantor.
+- [ ] Masukkan kode salah → "sisa N percobaan". Klik "Kirim ulang kode" setelah hitung mundur selesai → kode baru di log.
+- [ ] Keluar → "Lupa password?" → email → kode dari log + password baru → masuk dengan password baru. Password lama ditolak.
+- [ ] Coba "Lupa password?" dengan email yang tidak terdaftar → pesan sama persis.
+- [ ] Akun lama (dibuat sebelum Tahap 4) bisa login dan diminta melengkapi email. "Nanti saja" berfungsi. Avatar → 📧 Lengkapi email → kode → tersimpan.
+- [ ] Isi `RESEND_API_KEY` + `RESEND_FROM` asli → restart → daftar akun → email benar-benar masuk (cek spam).
+
+**HTTPS + teman di LAN:**
+
+- [ ] `.env`: `GR_TLS_AUTO=1`, `GR_TLS_HOSTS=<IP laptop>` → start → log "Mode HTTPS aktif" → `data\certs\ca.crt` ada.
+- [ ] Jalankan `scripts\buka-firewall.bat` sebagai admin (sekali).
+- [ ] Di laptop Moona: percayai `ca.crt` (README) → buka `https://<IP>:8788` → gembok tanpa peringatan → mic, kamera, dan share screen bisa nyala, dan saling terdengar.
+- [ ] Mac / Firefox / HP (bila ada): langkah percaya sertifikat sesuai README.
+
+**Docker (laptop kantor):**
+
+- [ ] Pasang Docker Desktop → salin folder repo → `copy .env.example .env` → isi kode undangan, `GR_TLS_HOSTS`, Resend.
+- [ ] `docker compose up -d --build` selesai tanpa error → `docker compose ps` = healthy.
+- [ ] `docker compose logs -f` menampilkan alamat https dan (tanpa key) kode OTP mode dev.
+- [ ] `docker compose cp gather:/app/data/certs/ca.crt .` → bagikan → teman masuk lewat `https://<IP>:8788`.
+- [ ] `docker compose exec gather gather-rust backup` membuat file backup. Matikan/hidupkan laptop → container jalan lagi sendiri, dan data masih ada.
+- [ ] Ganti `GR_INVITE_CODE` → `docker compose up -d` → kode lama ditolak, kode baru diterima.
+
+### Commit
+
+Commit lokal keempat: "Tahap 4: auth email OTP + reset (Resend), HTTPS lokal, Docker, start.bat, README deploy". Tidak ada push.
+
+### Berikutnya
+
+Tahap 4 adalah tahap terakhir di brief. Saya berhenti di sini dan **tidak push** ke mana pun. Akun uji hanya dibuat di database sementara (folder scratch), tidak di `data/`.

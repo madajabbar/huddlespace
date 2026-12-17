@@ -9,55 +9,159 @@ const root = document.getElementById('root');
 async function boot() {
   try {
     const { user } = await api('GET', '/api/me');
-    new Game(root, user);
+    enter(user);
   } catch {
-    let regOpen = true;
-    try { regOpen = (await api('GET', '/api/config')).registration_open; } catch { /* abaikan */ }
-    showAuth(regOpen);
+    let cfg = { registration_open: true, email_dev_mode: false };
+    try { cfg = await api('GET', '/api/config'); } catch { /* abaikan */ }
+    showAuth(cfg);
   }
 }
 
-function showAuth(regOpen) {
+/** Masuk ke kantor. Akun lama tanpa email diminta melengkapi email (boleh nanti). */
+function enter(user) {
+  const game = new Game(root, user);
+  if (user.need_email && !sessionStorage.getItem('gr-email-later')) {
+    setTimeout(() => game.openEmail({ required: true }), 600);
+  }
+}
+
+function showAuth(cfg) {
+  const regOpen = cfg.registration_open;
+  const devMode = !!cfg.email_dev_mode;
   root.innerHTML = '';
   let mode = 'login';
+  // Konteks langkah OTP: { username, email } (verifikasi daftar) / { email } (reset).
+  let ctx = {};
+  let resendTimer = 0;
   const err = h('div', { class: 'form-error' });
+  const note = h('div', { class: 'form-note' });
   const fields = h('div');
+  const extra = h('div', { class: 'auth-links' });
   const submit = h('button', { class: 'btn block', type: 'submit' }, 'Masuk');
   const tabLogin = h('button', { type: 'button', class: 'active', onclick: () => setMode('login') }, 'Masuk');
   const tabReg = h('button', { type: 'button', onclick: () => setMode('register') }, 'Daftar');
-  const input = (name, label, type = 'text', extra = {}) => h('label', { class: 'field' }, h('span', {}, label), h('input', { name, type, required: true, ...extra }));
+  const tabs = h('div', { class: 'tabs' }, tabLogin, tabReg);
+  const input = (name, label, type = 'text', extraAttrs = {}) => h('label', { class: 'field' }, h('span', {}, label), h('input', { name, type, required: true, ...extraAttrs }));
+  const link = (text, fn) => h('button', { type: 'button', class: 'link-btn', onclick: fn }, text);
+  const devNote = () => (devMode ? h('div', { class: 'dev-note' }, '🛠️ Mode dev: server belum diberi RESEND_API_KEY, jadi email tidak dikirim sungguhan. Kode OTP tercatat di log server.') : '');
 
-  function setMode(m) {
+  function resendButton(send) {
+    const btn = h('button', { type: 'button', class: 'link-btn' }, 'Kirim ulang kode');
+    let left = ctx.resendAfter || 60;
+    const tick = () => {
+      if (left > 0) { btn.disabled = true; btn.textContent = `Kirim ulang kode (${left} dtk)`; left -= 1; resendTimer = setTimeout(tick, 1000); }
+      else { btn.disabled = false; btn.textContent = 'Kirim ulang kode'; }
+    };
+    btn.onclick = async () => {
+      err.textContent = '';
+      btn.disabled = true;
+      try {
+        await send();
+        note.textContent = 'Kode baru sudah dikirim.';
+        left = 60;
+      } catch (ex) {
+        err.textContent = ex.message;
+        left = (ex.data && ex.data.retry_after) || 0;
+      }
+      tick();
+    };
+    clearTimeout(resendTimer);
+    tick();
+    return btn;
+  }
+
+  function setMode(m, nextCtx) {
     mode = m;
+    if (nextCtx) ctx = nextCtx;
+    clearTimeout(resendTimer);
+    tabs.style.display = m === 'login' || m === 'register' ? '' : 'none';
     tabLogin.classList.toggle('active', m === 'login');
     tabReg.classList.toggle('active', m === 'register');
     fields.innerHTML = '';
+    extra.innerHTML = '';
     err.textContent = '';
+    note.textContent = '';
+    submit.disabled = false;
     if (m === 'login') {
       fields.append(input('username', 'Username', 'text', { autocomplete: 'username', autofocus: true }), input('password', 'Password', 'password', { autocomplete: 'current-password' }));
       submit.textContent = 'Masuk';
-    } else {
+      extra.append(link('Lupa password?', () => setMode('forgot', {})));
+    } else if (m === 'register') {
       if (!regOpen) err.textContent = 'Registrasi sedang ditutup: admin belum mengatur kode undangan di server.';
       fields.append(
         input('invite_code', 'Kode undangan', 'text', { autocomplete: 'off' }),
         input('username', 'Username (huruf, angka, . _ -)', 'text', { autocomplete: 'username', minlength: '3', maxlength: '24' }),
         input('display_name', 'Nama tampilan', 'text', { maxlength: '32' }),
+        input('email', 'Email (untuk kode verifikasi & reset password)', 'email', { autocomplete: 'email' }),
         input('password', 'Password (min. 8 karakter)', 'password', { autocomplete: 'new-password', minlength: '8' }),
+        devNote(),
       );
-      submit.textContent = 'Daftar & masuk';
+      submit.textContent = 'Daftar';
+    } else if (m === 'verify') {
+      fields.append(
+        h('p', { class: 'auth-step' }, `Kode 6 digit sudah dikirim ke ${ctx.email || 'email pendaftaran'} untuk akun `, h('b', {}, ctx.username), '. Berlaku 10 menit.'),
+        input('code', 'Kode OTP', 'text', { inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '6', class: 'otp-input', autofocus: true }),
+        devNote(),
+      );
+      submit.textContent = 'Aktifkan akun & masuk';
+      extra.append(
+        resendButton(async () => { const r = await api('POST', '/api/register/resend', { username: ctx.username }); ctx.email = r.email; }),
+        link('← Kembali', () => setMode('login', {})));
+    } else if (m === 'forgot') {
+      fields.append(
+        h('p', { class: 'auth-step' }, 'Masukkan email akunmu. Bila terdaftar, kami kirim kode untuk membuat password baru.'),
+        input('email', 'Email', 'email', { autocomplete: 'email', autofocus: true }),
+        devNote(),
+      );
+      submit.textContent = 'Kirim kode reset';
+      extra.append(link('← Kembali ke Masuk', () => setMode('login', {})));
+    } else if (m === 'reset') {
+      fields.append(
+        h('p', { class: 'auth-step' }, `Bila ${ctx.email} terdaftar, kode reset sudah dikirim ke sana (cek juga folder spam). Kode berlaku 10 menit, sekali pakai.`),
+        input('code', 'Kode OTP', 'text', { inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '6', class: 'otp-input', autofocus: true }),
+        input('password', 'Password baru (min. 8 karakter)', 'password', { autocomplete: 'new-password', minlength: '8' }),
+        devNote(),
+      );
+      submit.textContent = 'Simpan password baru';
+      extra.append(
+        resendButton(async () => { await api('POST', '/api/password/forgot', { email: ctx.email }); }),
+        link('← Kembali ke Masuk', () => setMode('login', {})));
     }
   }
 
-  const form = h('form', {}, fields, err, submit);
+  const form = h('form', {}, fields, err, note, submit, extra);
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     err.textContent = '';
     submit.disabled = true;
     const data = Object.fromEntries(new FormData(form));
     try {
-      const { user } = await api('POST', mode === 'login' ? '/api/login' : '/api/register', data);
-      new Game(root, user);
+      if (mode === 'login') {
+        const { user } = await api('POST', '/api/login', data);
+        enter(user);
+      } else if (mode === 'register') {
+        const r = await api('POST', '/api/register', data);
+        setMode('verify', { username: r.username, email: r.email, resendAfter: r.resend_after });
+      } else if (mode === 'verify') {
+        const { user } = await api('POST', '/api/register/verify', { username: ctx.username, code: data.code });
+        enter(user);
+      } else if (mode === 'forgot') {
+        await api('POST', '/api/password/forgot', data);
+        setMode('reset', { email: String(data.email).trim().toLowerCase(), resendAfter: 60 });
+      } else if (mode === 'reset') {
+        const r = await api('POST', '/api/password/reset', { email: ctx.email, code: data.code, password: data.password });
+        setMode('login', {});
+        note.textContent = 'Password baru tersimpan. Silakan masuk.';
+        const u = form.querySelector('input[name=username]');
+        if (u && r.username) u.value = r.username;
+      }
     } catch (ex) {
+      // Login ke akun yang belum verifikasi: langsung ke langkah OTP.
+      if (mode === 'login' && ex.data && ex.data.need_verify) {
+        setMode('verify', { username: ex.data.username, email: ex.data.email, resendAfter: 0 });
+        err.textContent = ex.message;
+        return;
+      }
       err.textContent = ex.message;
       submit.disabled = false;
     }
@@ -66,9 +170,9 @@ function showAuth(regOpen) {
   root.append(h('div', { class: 'auth' }, h('div', { class: 'auth-card' },
     h('div', { class: 'brand' }, h('div', { class: 'brand-mark' }, '🏙️'), h('h1', {}, 'Gather ', h('span', {}, 'Rust'))),
     h('p', { class: 'auth-sub' }, 'Kantor virtual kita — meja, ruang meeting, pantry, dan sudut game.'),
-    h('div', { class: 'tabs' }, tabLogin, tabReg),
+    tabs,
     form,
-    h('div', { class: 'auth-foot' }, 'Pengguna pertama yang mendaftar menjadi admin.'))));
+    h('div', { class: 'auth-foot' }, 'Pengguna pertama yang mengaktifkan akun menjadi admin.'))));
   setMode('login');
 }
 

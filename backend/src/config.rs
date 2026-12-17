@@ -16,8 +16,36 @@ pub struct Config {
     pub turn_credential: Option<String>,
     pub tls_cert: Option<PathBuf>,
     pub tls_key: Option<PathBuf>,
+    /// Buat sertifikat lokal otomatis di `data/certs` bila belum ada (Docker).
+    pub tls_auto: bool,
+    /// Nama/IP tambahan untuk sertifikat otomatis (mis. IP LAN laptop kantor).
+    pub tls_hosts: Vec<String>,
     /// Paksa atribut `Secure` pada cookie (otomatis aktif saat TLS).
     pub cookie_secure: bool,
+    /// Resend: kunci API dan alamat pengirim. Tanpa kunci = mode dev (OTP di log).
+    pub resend_api_key: Option<String>,
+    pub resend_from: Option<String>,
+    /// Hanya untuk skrip uji: di mode dev, sertakan kode OTP di respons API.
+    pub dev_expose_otp: bool,
+    /// Batas permintaan kirim kode OTP per IP per jam (default 20).
+    pub otp_ip_limit: usize,
+    /// Percayai header X-Forwarded-For (hanya bila di belakang reverse proxy).
+    pub trust_proxy: bool,
+}
+
+fn list(name: &str) -> Vec<String> {
+    var(name)
+        .map(|s| {
+            s.split(',')
+                .map(|x| x.trim().to_string())
+                .filter(|x| !x.is_empty())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn flag(name: &str) -> bool {
+    var(name).is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true"))
 }
 
 fn var(name: &str) -> Option<String> {
@@ -39,7 +67,9 @@ impl Config {
             .map_err(|_| format!("GR_PORT tidak valid: {port}"))?;
         let tls_cert = var("GR_TLS_CERT").map(PathBuf::from);
         let tls_key = var("GR_TLS_KEY").map(PathBuf::from);
-        let tls = tls_cert.is_some() && tls_key.is_some();
+        let tls_auto = flag("GR_TLS_AUTO");
+        let tls = (tls_cert.is_some() && tls_key.is_some()) || tls_auto;
+        let resend_api_key = var("RESEND_API_KEY").filter(|k| !k.starts_with("re_ganti"));
         Ok(Config {
             host,
             port,
@@ -50,22 +80,23 @@ impl Config {
                 .map(PathBuf::from)
                 .unwrap_or_else(|| PathBuf::from("frontend/dist")),
             invite_code: var("GR_INVITE_CODE"),
-            stun_urls: var("GR_STUN_URLS")
-                .map(|s| {
-                    s.split(',')
-                        .map(|x| x.trim().to_string())
-                        .filter(|x| !x.is_empty())
-                        .collect()
-                })
-                .unwrap_or_default(),
+            stun_urls: list("GR_STUN_URLS"),
             turn_url: var("GR_TURN_URL"),
             turn_username: var("GR_TURN_USERNAME"),
             turn_credential: var("GR_TURN_CREDENTIAL"),
             tls_cert,
             tls_key,
-            cookie_secure: tls
-                || var("GR_COOKIE_SECURE")
-                    .is_some_and(|v| v == "1" || v.eq_ignore_ascii_case("true")),
+            tls_auto,
+            tls_hosts: list("GR_TLS_HOSTS"),
+            cookie_secure: tls || flag("GR_COOKIE_SECURE"),
+            dev_expose_otp: resend_api_key.is_none() && flag("GR_DEV_EXPOSE_OTP"),
+            resend_api_key,
+            resend_from: var("RESEND_FROM"),
+            trust_proxy: flag("GR_TRUST_PROXY"),
+            otp_ip_limit: var("GR_OTP_IP_LIMIT")
+                .and_then(|v| v.parse().ok())
+                .filter(|n: &usize| *n > 0)
+                .unwrap_or(20),
         })
     }
 
@@ -83,7 +114,14 @@ impl Config {
             turn_credential: None,
             tls_cert: None,
             tls_key: None,
+            tls_auto: false,
+            tls_hosts: vec![],
             cookie_secure: false,
+            resend_api_key: None,
+            resend_from: None,
+            dev_expose_otp: false,
+            trust_proxy: false,
+            otp_ip_limit: 20,
         }
     }
 }

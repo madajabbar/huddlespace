@@ -7,6 +7,7 @@
 // Butuh Node 22+. Membuat 3 akun uji "smk_xxxx{a,b,c}" — jalankan terhadap
 // server dengan GR_DATA_DIR terpisah, bukan database kantor.
 import { NavGrid, moveWithCollision, inRect } from '../frontend/src/collision.js';
+import { registerVerified } from './register-otp.mjs';
 
 const args = process.argv.slice(2).filter((a) => !a.startsWith('--'));
 const BASE = args[0] || 'http://localhost:8788';
@@ -20,14 +21,7 @@ const ok = (cond, label, extra = '') => {
 const rectDist = (r, x, z) => Math.hypot(Math.max(r.x - x, 0, x - (r.x + r.w)), Math.max(r.z - z, 0, z - (r.z + r.d)));
 
 async function register(username) {
-  const res = await fetch(`${BASE}/api/register`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, display_name: username.toUpperCase(), password: 'password-uji-123', invite_code: INVITE }),
-  });
-  const body = await res.json();
-  if (!res.ok) throw new Error(`register ${username}: ${res.status} ${body.error}`);
-  return { user: body.user, cookie: res.headers.get('set-cookie').split(';')[0] };
+  return registerVerified(fetch, BASE, INVITE, username);
 }
 
 class Bot {

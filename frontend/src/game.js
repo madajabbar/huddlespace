@@ -23,6 +23,7 @@ import { MediaUi } from './ui/mediaUi.js';
 import { ToaUi } from './ui/toaUi.js';
 import { GamesUi } from './ui/gamesUi.js';
 import { openAvatarEditor } from './ui/avatarEditor.js';
+import { openEmailDialog } from './ui/emailUi.js';
 import { openAdmin } from './ui/admin.js';
 import { h } from './util.js';
 
@@ -1431,6 +1432,8 @@ export class Game {
         this.hud.toast('Avatar tersimpan.');
       },
       onClose: () => this.focusScene(),
+      onEmail: () => this.openEmail(),
+      email: this.me.email,
       photo: {
         url: photoUrl(this.me.photo),
         upload: async (blob) => {
@@ -1446,6 +1449,29 @@ export class Game {
           this.me.photo = null;
           this.hud.toast('Foto wajah dihapus — kembali ke wajah biasa.');
         },
+      },
+    });
+  }
+
+  /** Lengkapi / ganti email akun (OTP). */
+  async openEmail({ required = false } = {}) {
+    let devMode = false;
+    try { devMode = !!(await api('GET', '/api/config')).email_dev_mode; } catch { /* abaikan */ }
+    openEmailDialog({
+      current: this.me.email,
+      devMode,
+      required,
+      onDone: (user) => {
+        this.me.email = user.email;
+        this.me.need_email = false;
+        this.hud.toast(`Email akun tersimpan: ${user.email}`);
+      },
+      onClose: () => {
+        if (required && this.me.need_email) {
+          try { sessionStorage.setItem('gr-email-later', '1'); } catch { /* abaikan */ }
+          this.hud.toast('Email bisa dilengkapi nanti lewat Avatar → Email akun.');
+        }
+        this.focusScene();
       },
     });
   }

@@ -429,3 +429,14 @@ canvas.boxing { cursor: crosshair; }
   .game-panel { top: auto; bottom: 130px; right: 8px; left: 8px; width: auto; max-height: 50vh; }
   .game-panel .game-cell .jump { display: none; }
 }
+
+/* Tahap 4: auth email / OTP */
+.form-note { min-height: 0; color: #9be3b0; font-size: 13px; margin: -4px 0 10px; }
+.form-note:empty { display: none; }
+.auth-links { display: flex; justify-content: space-between; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.link-btn { background: none; border: 0; padding: 2px 0; color: var(--gold, #d6a54e); font: inherit; font-size: 13px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.link-btn:disabled { color: var(--muted); cursor: default; text-decoration: none; }
+.auth-step { font-size: 13px; color: var(--cream-dim); margin: 0 0 12px; line-height: 1.5; }
+.otp-input { letter-spacing: 8px; font-size: 22px !important; text-align: center; font-variant-numeric: tabular-nums; }
+.dev-note { font-size: 12px; line-height: 1.45; padding: 8px 10px; border-radius: 10px; margin: 4px 0 10px; background: rgba(214,165,78,.12); border: 1px dashed rgba(214,165,78,.5); color: var(--cream-dim); }
+.email-modal { width: min(440px, 100%); }

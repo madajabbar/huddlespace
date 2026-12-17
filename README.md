@@ -5,7 +5,9 @@ Kantor virtual 3D untuk teman-teman kantor: avatar chibi berjalan di kantor city
 - **Backend:** Rust (Axum + Tokio), SQLite lokal, WebSocket untuk presence, gerak, chat, dan claim meja.
 - **Frontend:** Vite + JavaScript + Three.js. Hasil build disajikan backend: satu proses, satu port.
 
-> Status: **Tahap 1 (fondasi ruang)** dan **Tahap 2 (suara, video, share, record, kunci ruangan, kendaraan, duduk, gerakan, foto wajah)** selesai. Game menyusul di Tahap 3, deploy laptop kantor (HTTPS, `start.bat`, exe rilis) di Tahap 4. Lihat `LAPORAN.md`.
+> Status: Tahap 1–4 selesai. Itu mencakup fondasi ruang; suara/video/share/record; game, boxing, loncat, dan toa; serta auth email OTP, HTTPS lokal, Docker, dan `start.bat`. Lihat `LAPORAN.md` untuk hasil tes dan checklist manual.
+>
+> **Mau langsung deploy di laptop kantor?** Lihat [Deploy dengan Docker](#deploy-dengan-docker-laptop-kantor) atau [Tanpa Docker: start.bat](#tanpa-docker-startbat).
 
 ## Struktur
 
@@ -13,8 +15,9 @@ Kantor virtual 3D untuk teman-teman kantor: avatar chibi berjalan di kantor city
 backend/   Server Rust (src/: app, auth, db, hub, space, world, ...; tests/)
 frontend/  Vite + Three.js (src/: game, controls, collision, scene/, ui/)
 shared/    world.json — definisi denah (satu sumber kebenaran untuk server & klien)
-scripts/   smoke.mjs, smoke-t2.mjs — uji asap end-to-end lewat WebSocket
-data/      Database SQLite + backup (dibuat otomatis, tidak di-commit)
+scripts/   uji asap (smoke*.mjs), gen-cert.bat, buka-firewall.bat
+data/      Database SQLite, backup, foto wajah, sertifikat (dibuat otomatis, tidak di-commit)
+Dockerfile, docker-compose.yml, start.bat   deploy laptop kantor
 ```
 
 ## Menjalankan (pengembangan, Windows)
@@ -35,11 +38,11 @@ cd ..
 cargo run --release --manifest-path backend/Cargo.toml
 ```
 
-Buka `http://localhost:8788`. Daftar memakai kode undangan dari `.env`. **Akun pertama yang terdaftar menjadi admin.**
+Buka `http://localhost:8788`. Daftar memakai kode undangan dari `.env` dan email; masukkan kode OTP 6 digit yang dikirim ke email (tanpa `RESEND_API_KEY`, kode ada di log server). **Akun pertama yang diaktifkan menjadi admin.**
 
 Saat mengembangkan frontend: jalankan backend seperti di atas, lalu `cd frontend && npm run dev`, dan buka `http://localhost:5173` (API & WebSocket diteruskan ke 8788).
 
-> Mode HTTP: mic/kamera/share screen di browser hanya bekerja di `localhost` atau HTTPS. Mode HTTPS lokal untuk teman di LAN dibuat di Tahap 4.
+> Mode HTTP: mic/kamera/share screen di browser hanya bekerja di `localhost` atau HTTPS. Untuk teman di LAN, nyalakan HTTPS lokal (lihat [HTTPS lokal](#https-lokal-wajib-untuk-mic-kamera-share-dari-laptop-teman)).
 
 ## Konfigurasi (`.env`)
 
@@ -52,7 +55,13 @@ Saat mengembangkan frontend: jalankan backend seperti di atas, lalu `cd frontend
 | `GR_STATIC_DIR` | `frontend/dist` | Folder build frontend |
 | `GR_STUN_URLS` | *(kosong)* | Daftar STUN dipisah koma, mis. `stun:stun.l.google.com:19302`. Di satu LAN biasanya tidak perlu |
 | `GR_TURN_URL`, `GR_TURN_USERNAME`, `GR_TURN_CREDENTIAL` | *(kosong)* | TURN opsional (bila jaringan memblokir koneksi langsung). Diberikan ke klien yang sudah login lewat `/api/ice` |
-| `GR_TLS_CERT`, `GR_TLS_KEY` | *(kosong)* | HTTPS (Tahap 4) |
+| `GR_TLS_AUTO` | `0` | `1` = HTTPS dengan sertifikat lokal otomatis di `data/certs/` (selalu `1` di Docker) |
+| `GR_TLS_HOSTS` | *(kosong)* | IP/nama laptop kantor untuk sertifikat, dipisah koma, mis. `192.168.1.20,laptop-kantor`. Wajib di Docker |
+| `GR_TLS_CERT`, `GR_TLS_KEY` | *(kosong)* | Pakai sertifikat sendiri (PEM) sebagai ganti `GR_TLS_AUTO` |
+| `RESEND_API_KEY` | *(kosong)* | Kunci API Resend untuk email OTP. Kosong = **mode dev**: email tidak dikirim, kode OTP dicatat di log server |
+| `RESEND_FROM` | `Gather Rust <onboarding@resend.dev>` | Alamat pengirim, harus dari domain yang sudah diverifikasi di Resend |
+| `GR_OTP_IP_LIMIT` | `20` | Maks permintaan kode OTP per IP per jam |
+| `GR_TRUST_PROXY` | `0` | `1` hanya bila di belakang reverse proxy milikmu sendiri (percayai `X-Forwarded-For`) |
 
 **Mengganti kode undangan:** ubah `GR_INVITE_CODE` di `.env`, lalu restart server. Akun yang sudah ada tidak terpengaruh.
 
@@ -127,14 +136,138 @@ node frontend/scripts/media-check.mjs                         # logika WebRTC me
 node frontend/scripts/ui-check.mjs http://localhost:8788 <kode>     # modul UI di DOM tiruan (HUD, toolbar, media, perekam, admin, crop foto)
 node frontend/scripts/game-check.mjs http://localhost:8788 <kode>   # klien asli (game.js) + bot vs server, input keyboard/klik tiruan
 node frontend/scripts/t3-check.mjs http://localhost:8788 <kode>     # klien asli untuk fitur Tahap 3
+node frontend/scripts/auth-check.mjs http://localhost:8788 <kode>   # Tahap 4: layar daftar/OTP/lupa password/email (main.js asli)
 ```
 
 Semua cek di atas berjalan di terminal tanpa browser. Gambar 3D, suara/video nyata, dan WebRTC antar browser sungguhan tetap perlu checklist manual (lihat `LAPORAN.md`).
 
+Server uji untuk skrip di atas harus berjalan dalam **mode dev email** (tanpa `RESEND_API_KEY`) dengan `GR_DEV_EXPOSE_OTP=1` supaya skrip bisa membaca kode OTP, dan sebaiknya `GR_OTP_IP_LIMIT=1000` (semua akun uji dari satu IP). **Jangan pernah** menyalakan `GR_DEV_EXPOSE_OTP` di server kantor. Contoh (PowerShell):
+
+```powershell
+$env:GR_DATA_DIR="$env:TEMP\gr-uji"; $env:GR_PORT="8791"; $env:GR_DEV_EXPOSE_OTP="1"; $env:GR_OTP_IP_LIMIT="1000"; $env:RESEND_API_KEY=""
+cargo run --manifest-path backend/Cargo.toml
+```
+
 Catatan: uji asap dan cek yang memakai server **membuat akun uji** (`smk_…`) di database server yang dituju. Jalankan terhadap server dengan `GR_DATA_DIR` terpisah (mis. folder sementara), bukan database kantor.
+
+## Akun & email (OTP)
+
+- **Daftar:** kode undangan, username, nama, email, dan password. Server mengirim kode 6 digit ke email lewat [Resend](https://resend.com), dan akun baru aktif setelah kode benar dimasukkan. Kode berlaku 10 menit, maks 5 kali salah (setelah itu minta kode baru), dan kirim ulang ada jeda 60 detik.
+- **Lupa password:** tautan "Lupa password?" di layar Masuk, lalu masukkan email, kode, dan password baru. Jawaban server sama untuk email terdaftar maupun tidak. Kode reset sekali pakai, berlaku 10 menit, dan semua sesi lama akun itu dicabut setelah reset.
+- **Akun lama tanpa email** (dibuat sebelum Tahap 4) tetap bisa login. Setelah masuk, akun itu diminta melengkapi email (bisa "Nanti saja"). Email juga bisa diganti lewat **Avatar → 📧 Email akun**.
+- **Batas laju:** maks 5 kode per email per jam, `GR_OTP_IP_LIMIT` permintaan kode per IP per jam, dan 30 percobaan kode per IP per 10 menit.
+- **Mengisi `RESEND_API_KEY`:**
+  1. Buat akun di resend.com, verifikasi domain kantor (Domains → Add), lalu buat API key (API Keys → Create, izin *Sending access*).
+  2. Di `.env` isi `RESEND_API_KEY=re_…` dan `RESEND_FROM=Gather Rust <kantor@domainmu.com>`.
+  3. Restart server. Log tidak lagi menampilkan "MODE DEV".
+  4. Jangan pernah commit `.env`.
+- **Mode dev** (tanpa API key): layar daftar menampilkan catatan mode dev, dan kode muncul di log server seperti `[MODE DEV] Email ke a@b.c — Kode verifikasi akun Gather Rust: kode OTP 123456`. Di Docker, lihat dengan `docker compose logs -f`.
+
+## HTTPS lokal (wajib untuk mic, kamera, share dari laptop teman)
+
+Browser hanya mengizinkan mic, kamera, dan share screen di `https://` (atau `localhost`). Server bisa membuat **CA lokal** sendiri dan sertifikat untuk IP laptop kantor. Teman cukup **mempercayai `ca.crt` sekali**.
+
+1. Cari IP LAN laptop kantor: `ipconfig` → "IPv4 Address" Wi-Fi/Ethernet, mis. `192.168.1.20`. Sebaiknya minta IP tetap (reservasi DHCP) di router supaya IP-nya tidak berubah.
+2. Di `.env`: `GR_TLS_AUTO=1` dan `GR_TLS_HOSTS=192.168.1.20` (boleh tambah nama komputer, dipisah koma).
+3. Jalankan server. Sertifikat dibuat otomatis di `data/certs/`. Tanpa Docker bisa juga lewat `scripts\gen-cert.bat` (`--force` = buat ulang).
+   - `ca.crt` → **dibagikan ke teman** (aman dibagi).
+   - `ca.key`, `server.key` → **rahasia**, jangan dibagikan atau di-commit.
+   - Di Docker, ambil `ca.crt` dengan: `docker compose cp gather:/app/data/certs/ca.crt .`
+4. Bila IP berubah, ganti `GR_TLS_HOSTS` lalu restart. Sertifikat server dibuat ulang dengan CA yang sama, jadi teman **tidak** perlu mempercayai ulang.
+
+**Mempercayai `ca.crt` di laptop teman:**
+
+- **Windows:**
+  1. Klik dua kali `ca.crt` → *Install Certificate…* → *Current User* → *Place all certificates in the following store* → *Browse* → **Trusted Root Certification Authorities** → *Finish* → *Yes*.
+  2. Tutup semua jendela Chrome/Edge lalu buka lagi.
+  3. Cara cepat lewat PowerShell: `Import-Certificate -FilePath .\ca.crt -CertStoreLocation Cert:\CurrentUser\Root`
+- **macOS:**
+  1. Klik dua kali `ca.crt` (masuk ke Keychain Access, keychain *login*).
+  2. Cari "Gather Rust CA lokal", klik dua kali → *Trust* → *When using this certificate*: **Always Trust**.
+  3. Tutup jendela, masukkan password Mac, lalu restart browser.
+  4. Lewat Terminal: `sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ca.crt`
+- **Firefox** memakai daftar sertifikat sendiri: Settings → Privacy & Security → Certificates → *View Certificates* → *Authorities* → *Import* → centang "Trust this CA to identify websites". Alternatifnya, di `about:config` set `security.enterprise_roots.enabled` = `true`.
+- **HP Android/iPhone:** kirim `ca.crt` ke HP lalu pasang sebagai sertifikat CA. iPhone: setelah dipasang, aktifkan di Settings → General → About → *Certificate Trust Settings*.
+
+Setelah itu teman membuka **`https://192.168.1.20:8788`** (IP laptop kantor). Gembok muncul tanpa peringatan.
+
+**Firewall laptop kantor (Windows):**
+
+1. Klik kanan `scripts\buka-firewall.bat` → *Run as administrator*. Ini membuka TCP 8788 untuk jaringan *Private*.
+2. Pastikan jaringan Wi-Fi kantor di Windows bertipe **Private** (Settings → Network → properti Wi-Fi).
+3. Docker Desktop di Windows biasanya sudah membuat aturannya sendiri saat port dipublikasikan.
+4. Untuk menghapus aturan nanti: `netsh advfirewall firewall delete rule name="Gather Rust 8788"`.
+
+## Deploy dengan Docker (laptop kantor)
+
+**Prasyarat:**
+
+- Windows 10/11 atau macOS: [Docker Desktop](https://www.docker.com/products/docker-desktop/). Di Windows pakai backend WSL 2 dan pastikan Docker Desktop berjalan (ikon paus di tray).
+- Linux: Docker Engine + plugin compose.
+- Cek dengan `docker compose version`.
+
+**Pertama kali:**
+
+```powershell
+cd Gather-Rust
+copy .env.example .env      # macOS/Linux: cp .env.example .env
+# Edit .env:
+#   GR_INVITE_CODE=kode-rahasia-kantor
+#   GR_TLS_HOSTS=192.168.1.20          (IP LAN laptop kantor)
+#   RESEND_API_KEY=re_...  RESEND_FROM=Gather Rust <kantor@domainmu.com>   (boleh kosong = mode dev)
+docker compose up -d --build   # build image (pertama kali ±5–15 menit) lalu jalan di latar
+docker compose ps              # STATUS harus "healthy" setelah ±20 detik
+docker compose logs -f         # log server (Ctrl+C untuk keluar dari log, server tetap jalan)
+docker compose cp gather:/app/data/certs/ca.crt .   # ambil ca.crt untuk dibagikan
+```
+
+Bagikan ke teman: alamat **`https://<IP-laptop-kantor>:8788`**, file **`ca.crt`** + langkah "Mempercayai ca.crt" di atas, dan **kode undangan**.
+
+| Keperluan | Perintah |
+|---|---|
+| Berhenti | `docker compose down` (data tetap di volume `gather-data`) |
+| Jalan lagi | `docker compose up -d` |
+| Update ke versi baru | `git pull` (atau salin folder baru), lalu `docker compose up -d --build` |
+| Restart (mis. setelah ubah `.env`) | `docker compose up -d` (compose membuat ulang container bila `.env` berubah) atau `docker compose restart` |
+| Log | `docker compose logs -f --tail 200` |
+| Backup database (aman saat jalan) | `docker compose exec gather gather-rust backup` → file di `/app/data/backups/` |
+| Salin semua data ke laptop | `docker compose cp gather:/app/data ./backup-data` (database, backup, foto, sertifikat) |
+| Ganti kode undangan | ubah `GR_INVITE_CODE` di `.env` → `docker compose up -d` |
+
+Container otomatis jalan lagi setelah laptop restart (`restart: unless-stopped`, selama Docker Desktop diset "Start when you sign in"). Data ada di volume Docker `gather-data`, jadi `docker compose down` **tidak** menghapus data. **Jangan** memakai `docker compose down -v` atau `docker volume rm`, karena itu menghapus database.
+
+## Tanpa Docker: start.bat
+
+Prasyarat: [Rust](https://rustup.rs) (stable, MSVC) dan [Node.js LTS](https://nodejs.org).
+
+1. Klik dua kali **`start.bat`**.
+   - Pertama kali, `start.bat` membuat `.env` dari contoh dan membukanya di Notepad. Isi kode undangan (dan `GR_TLS_AUTO=1` + `GR_TLS_HOSTS` untuk HTTPS), simpan, lalu jalankan `start.bat` lagi.
+2. `start.bat` membangun frontend (sekali), lalu menjalankan server release. Tutup jendelanya untuk berhenti.
+3. Backup database: `cargo run --release --manifest-path backend\Cargo.toml -- backup`, atau cukup salin folder `data\` saat server mati.
+
+## Troubleshooting
+
+- **Mic/kamera/share tidak nyala di laptop teman → hampir pasti bukan HTTPS.**
+  - Pastikan alamat diawali `https://` dan tidak ada peringatan sertifikat (gembok normal).
+  - Bila muncul "Not secure" atau peringatan: `ca.crt` belum dipercayai, browser belum direstart, atau IP yang dibuka tidak ada di `GR_TLS_HOSTS`. Tambahkan IP itu, restart server, lalu buka ulang.
+  - Cek juga izin mic di ikon gembok browser.
+- **Teman tidak bisa membuka sama sekali:**
+  - Cek firewall (lihat di atas), pastikan satu jaringan Wi-Fi/LAN, dan pastikan `GR_HOST=0.0.0.0`.
+  - Coba `https://<ip>:8788/api/health` dari HP di Wi-Fi yang sama. Jaringan tamu/guest sering memblokir antar-perangkat.
+- **Kode OTP tidak sampai:**
+  - Cek folder spam.
+  - Cek log server untuk "Resend menolak", lalu cek API key dan `RESEND_FROM`: domain harus terverifikasi di Resend.
+  - Tanpa API key, kode ada di log (mode dev).
+- **"terlalu banyak permintaan"** = batas laju OTP. Tunggu sesuai pesan (maks 1 jam).
+- **`docker compose ps` tidak healthy:** lihat `docker compose logs`. Biasanya `.env` belum ada atau port 8788 dipakai program lain (ganti bagian kiri `ports`, mis. `"9443:8788"`, lalu bagikan port itu).
+- **Suara antar laptop putus padahal HTTPS benar:** jaringan memblokir koneksi langsung. Isi `GR_STUN_URLS`/`GR_TURN_*`.
 
 ## Data & keamanan
 
 - Password di-hash dengan argon2id. Token sesi acak, dan yang disimpan hanya hash SHA-256-nya. Cookie `HttpOnly`, `SameSite=Lax`, `Secure` saat HTTPS.
-- Migrasi hanya aditif (Tahap 2 menambah kolom `users.photo`). File database di-backup ke `data/backups/` sebelum migrasi baru diterapkan pada database yang sudah ada.
+- Migrasi hanya aditif:
+  - Tahap 2 menambah kolom `users.photo`.
+  - Tahap 4 menambah `users.email`, `email_verified_at`, `pending`, dan tabel `email_codes`.
+  - File database di-backup ke `data/backups/` sebelum migrasi baru diterapkan pada database yang sudah ada.
+- Kode OTP disimpan sebagai hash (terikat ke akun + tujuan), bukan teks asli. Kode lama ditandai `superseded_at`/`used_at`, tidak dihapus.
 - Tidak ada penghapusan data: logout dan lepas claim hanya **menandai** baris (`revoked_at` / `released_at`).

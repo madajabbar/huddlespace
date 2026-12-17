@@ -15,9 +15,8 @@ import { Element, mkEvent, FakeTrack, FakeStream, counters } from './fake-dom.mj
 const BASE = process.argv[2] || 'http://localhost:8788';
 const INVITE = process.argv[3] || 'kode-lokal-uji';
 const realFetch = globalThis.fetch;
-const res = await realFetch(`${BASE}/api/register`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-  body: JSON.stringify({ username: 'smk_ui' + Math.random().toString(36).slice(2, 5), display_name: 'UI', password: 'password-uji-123', invite_code: INVITE }) });
-const cookie = res.headers.get('set-cookie').split(';')[0];
+const { registerVerified } = await import('../../scripts/register-otp.mjs');
+const { cookie } = await registerVerified(realFetch, BASE, INVITE, 'smk_ui' + Math.random().toString(36).slice(2, 5), 'UI');
 const world = await (await realFetch(`${BASE}/api/world`, { headers: { Cookie: cookie } })).json();
 // fetch relatif ('/api/...') dari modul UI → server uji dengan sesi akun uji.
 globalThis.fetch = (url, opts = {}) => realFetch(url.startsWith('/') ? BASE + url : url, { ...opts, headers: { ...(opts.headers || {}), Cookie: cookie } });

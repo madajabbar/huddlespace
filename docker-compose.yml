@@ -1,0 +1,35 @@
+# Gather Rust di laptop kantor. Lihat README bagian "Deploy dengan Docker".
+#   docker compose up -d --build   # build + jalan di latar
+#   docker compose logs -f         # lihat log (kode OTP mode dev juga di sini)
+#   docker compose down            # berhenti (data tetap aman di volume)
+services:
+  gather:
+    build: .
+    image: gather-rust:latest
+    container_name: gather-rust
+    restart: unless-stopped
+    # Konfigurasi kantor: kode undangan, Resend, GR_TLS_HOSTS, STUN/TURN. Salin dari .env.example.
+    env_file: .env
+    # Nilai di bawah menimpa .env: path di dalam container + HTTPS otomatis.
+    environment:
+      GR_HOST: 0.0.0.0
+      GR_PORT: "8788"
+      GR_DATA_DIR: /app/data
+      GR_STATIC_DIR: /app/frontend/dist
+      GR_TLS_AUTO: "1"
+      GR_TLS_CERT: ""
+      GR_TLS_KEY: ""
+    ports:
+      - "8788:8788"
+    volumes:
+      # Database SQLite, backup, foto wajah, dan sertifikat HTTPS (data/certs).
+      - gather-data:/app/data
+    healthcheck:
+      test: ["CMD", "gather-rust", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 20s
+
+volumes:
+  gather-data:

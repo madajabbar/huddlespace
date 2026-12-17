@@ -7,7 +7,7 @@ import { openPhotoCrop } from './photoCrop.js';
 /**
  * photo: { url: string|null, upload(blob) → Promise<url>, remove() → Promise }
  */
-export function openAvatarEditor(current, { onSave, onClose, photo }) {
+export function openAvatarEditor(current, { onSave, onClose, photo, onEmail, email }) {
   let draft = { ...current };
   let photoUrl = photo ? photo.url : null;
   const canvas = h('canvas');
@@ -119,6 +119,7 @@ export function openAvatarEditor(current, { onSave, onClose, photo }) {
     h('div', { class: 'editor' }, preview, groups),
     err,
     h('div', { class: 'modal-foot' },
+      onEmail ? h('button', { class: 'btn ghost', title: email ? `Email akun: ${email}` : 'Akun belum punya email', onclick: () => { close(); onEmail(); } }, email ? '📧 Email akun' : '📧 Lengkapi email') : '',
       h('button', { class: 'btn ghost', onclick: () => { draft = randomAvatar(); rebuild(); } }, '🎲 Acak'),
       h('button', { class: 'btn ghost', onclick: close }, 'Batal'),
       saveBtn));

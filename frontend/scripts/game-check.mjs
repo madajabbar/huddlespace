@@ -13,6 +13,7 @@
 import { register as registerHooks } from 'node:module';
 import { Element, key, mkEvent, FakeTrack, FakeStream } from './fake-dom.mjs';
 import { NavGrid, moveWithCollision, inRect } from '../src/collision.js';
+import { registerVerified } from '../../scripts/register-otp.mjs';
 
 registerHooks('./shim/loader.mjs', import.meta.url);
 
@@ -62,13 +63,7 @@ URL.createObjectURL = (b) => { if (b && b.type === 'video/webm') downloads.push(
 const realFetch = globalThis.fetch;
 const RealWS = globalThis.WebSocket;
 async function registerUser(username) {
-  const res = await realFetch(`${BASE}/api/register`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ username, display_name: username.toUpperCase(), password: 'password-uji-123', invite_code: INVITE }),
-  });
-  const body = await res.json();
-  if (!res.ok) throw new Error(`register ${username}: ${res.status} ${body.error}`);
-  return { user: body.user, cookie: res.headers.get('set-cookie').split(';')[0] };
+  return registerVerified(realFetch, BASE, INVITE, username);
 }
 
 // ---------- bot lawan (WebSocket langsung) ----------

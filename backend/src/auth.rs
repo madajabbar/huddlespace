@@ -142,6 +142,62 @@ impl LoginLimiter {
     }
 }
 
+// ---------- OTP email ----------
+
+/// Masa berlaku kode OTP (detik).
+pub const OTP_TTL_SECS: i64 = 10 * 60;
+/// Salah memasukkan kode sebanyak ini = kode hangus (minta kode baru).
+pub const OTP_MAX_ATTEMPTS: i64 = 5;
+/// Jeda minimum antar pengiriman kode untuk akun + tujuan yang sama.
+pub const OTP_RESEND_SECS: i64 = 60;
+
+/// Kode 6 digit acak (OsRng, tanpa bias modulo yang berarti untuk 10^6).
+pub fn new_otp() -> String {
+    let n = OsRng.next_u64() % 1_000_000;
+    format!("{n:06}")
+}
+
+/// Hash kode terikat ke pengguna + tujuan (kode yang sama tidak bisa dipakai di tujuan lain).
+pub fn otp_hash(user_id: i64, purpose: &str, code: &str) -> String {
+    hex::encode(Sha256::digest(
+        format!("gr-otp:{user_id}:{purpose}:{}", code.trim()).as_bytes(),
+    ))
+}
+
+/// Bandingkan hash tanpa bocoran waktu.
+pub fn hash_eq(a: &str, b: &str) -> bool {
+    a.len() == b.len()
+        && a.bytes()
+            .zip(b.bytes())
+            .fold(0u8, |acc, (x, y)| acc | (x ^ y))
+            == 0
+}
+
+/// Pembatas laju sederhana di memori: maks `max` kejadian per `window` per kunci
+/// (mis. `ip:1.2.3.4` atau `email:a@b.c`).
+#[derive(Default)]
+pub struct RateLimiter {
+    hits: Mutex<HashMap<String, Vec<Instant>>>,
+}
+
+impl RateLimiter {
+    /// Catat satu kejadian bila masih di bawah batas. `false` = ditolak.
+    pub fn allow(&self, key: &str, max: usize, window: Duration, now: Instant) -> bool {
+        let mut m = self.hits.lock().unwrap_or_else(|p| p.into_inner());
+        if m.len() > 10_000 {
+            // Jaga memori: buang kunci yang semua kejadiannya sudah lewat jendela.
+            m.retain(|_, v| v.iter().any(|t| now.duration_since(*t) < window));
+        }
+        let v = m.entry(key.to_lowercase()).or_default();
+        v.retain(|t| now.duration_since(*t) < window);
+        if v.len() >= max {
+            return false;
+        }
+        v.push(now);
+        true
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,5 +259,31 @@ mod tests {
         assert!(!l.is_blocked("mada", t + FAIL_WINDOW));
         l.success("MADA");
         assert!(!l.is_blocked("mada", t));
+    }
+
+    #[test]
+    fn otp_format_hash_and_rate_limit() {
+        let c = new_otp();
+        assert!(c.len() == 6 && c.chars().all(|x| x.is_ascii_digit()));
+        let h = otp_hash(1, "verify", "012345");
+        assert!(hash_eq(&h, &otp_hash(1, "verify", " 012345 ")));
+        assert!(
+            !hash_eq(&h, &otp_hash(1, "reset", "012345")),
+            "terikat tujuan"
+        );
+        assert!(
+            !hash_eq(&h, &otp_hash(2, "verify", "012345")),
+            "terikat akun"
+        );
+        let rl = RateLimiter::default();
+        let t = Instant::now();
+        let w = Duration::from_secs(60);
+        assert!(rl.allow("ip:x", 2, w, t));
+        assert!(rl.allow("IP:X", 2, w, t));
+        assert!(!rl.allow("ip:x", 2, w, t), "batas 2");
+        assert!(
+            rl.allow("ip:x", 2, w, t + Duration::from_secs(61)),
+            "jendela lewat"
+        );
     }
 }
