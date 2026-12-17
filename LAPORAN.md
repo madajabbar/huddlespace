@@ -886,3 +886,57 @@ audit: set_space_name dari "HuddleSpace" ke "Kantor Uji Curl" … dari "Kantor U
 ### Commit
 
 Satu commit "Branding HuddleSpace + nama ruang custom oleh admin", lalu `git push origin HEAD:main` sesuai brief.
+
+---
+
+## Video promosi + tutorial (18 Desember 2026)
+
+Status: **gambar kedua video selesai, narasi menunggu Moona.** Naskah sudah ditulis di `video/NASKAH.md`. Kedua MP4 sudah dirakit dengan **trek narasi placeholder hening** yang durasinya sama dengan video. Setelah Moona mengirim `video/vo-promo.wav` dan `video/vo-tutorial.wav`, sesi berikutnya tinggal mencampurnya. Suara tidak dibuat dengan TTS dan tidak meniru suara siapa pun.
+
+### Hasil
+
+| File | Durasi | Format |
+|---|---|---|
+| `video/promo-huddlespace.mp4` | 1:20 (11 adegan P1–P11) | 1920×1080, 30 fps, H.264 High yuv420p, AAC 48 kHz stereo (hening) |
+| `video/tutorial-huddlespace.mp4` | 4:40 (T0–T11, langkah bernomor 1–10) | 1920×1080, 30 fps, H.264 High yuv420p, AAC 48 kHz stereo (hening) |
+| `video/promo-huddlespace.png` | thumbnail | 1920×1080 PNG |
+| `video/tutorial-huddlespace.png` | thumbnail | 1920×1080 PNG |
+| `video/NASKAH.md` | naskah dan timing per adegan | |
+| `video/rekam/` | skrip perekaman, agar bisa diulang | |
+
+Durasi dan format di atas dicek dengan `ffmpeg -i` pada file final. Waktu tiap adegan di video sama persis dengan tabel di `NASKAH.md`, jadi Moona bisa merekam narasi per adegan mengikuti kolom Waktu. Teks layar mengikuti brief: judul pembuka, label fitur per adegan, dan ajakan penutup untuk promo; langkah bernomor untuk tutorial.
+
+**Nama file:** pesan tugas menyebut `promo-gather-rust.mp4` / `tutorial-gather-rust.mp4`, sedangkan isi brief (sesudah ganti nama, commit c5d2edd) menyebut `promo-huddlespace.mp4` / `tutorial-huddlespace.mp4`. Saya mengikuti brief karena brandingnya sekarang HuddleSpace. File bisa di-rename kalau nama lama yang dimaksud.
+
+### Cara produksi
+
+- **Aplikasi asli yang berjalan lokal**: build HuddleSpace terbaru (`ae183fe`) di `https://localhost:8796` dengan TLS otomatis, data di folder sementara (scratch), mode dev OTP aktif. `data/gather.sqlite` tidak dibuka, dan server Mada (PID 20900) tidak disentuh.
+- **Perekaman**: Microsoft Edge headless dikendalikan `playwright-core`, memakai GPU laptop (ANGLE D3D11), layar 1920×1080. Frame diambil lewat CDP `Page.startScreencast` (sekitar 11–18 fps, sesuai seberapa sering layar berubah), lalu diubah ffmpeg menjadi 30 fps dengan timing asli per frame. Browser automation di sini **hanya untuk produksi video, bukan verifikasi**. Larangan di BRIEF-CLAUDE-CODE.md berlaku untuk verifikasi, dan rekaman ini tidak dipakai sebagai bukti tes.
+- **Perakitan**: ffmpeg (biner dari paket pip `imageio-ffmpeg`, di venv scratch) dipakai untuk memotong tiap adegan ke durasi naskah (libx264 crf 18), menggabungkan adegan, dan menambah trek AAC hening (`anullsrc`) dengan `+faststart`.
+- **Tokoh**: semua akun uji fiktif di server sementara: Dimas (yang direkam), Rani, Bayu. Email yang diketik di tutorial adalah `dimas@kantor.contoh` (domain fiktif).
+- **Kamera**: kamera palsu Chromium memutar wajah kartun buatan sendiri (`rekam/camgen.mjs` → y4m), bukan wajah orang. Foto avatar di T10 memakai gambar kartun yang sama.
+- **Share layar**: `getDisplayMedia` diganti (hanya di halaman rekaman) dengan kanvas berisi slide contoh "Rencana Kuartal 4".
+- **Teks layar**: label, kartu judul, dan langkah bernomor disisipkan sebagai elemen DOM di halaman rekaman saja. CSS yang sama menyembunyikan catatan dev OTP (`.dev-note`) dan menyamarkan isi kolom kode undangan menjadi ●●●. Sudah saya cek di frame T2: kode undangan tidak terbaca. Kode OTP yang terlihat adalah kode sekali pakai dari server sementara.
+- **Musik**: tanpa musik.
+- **Thumbnail**: frame asli dari rekaman (P4 ruang meeting, T3 area meja) ditimpa judul, dirender di Edge (`rekam/thumbs.mjs`).
+- Setiap adegan saya periksa lewat contact sheet (frame yang diambil dengan ffmpeg). Adegan yang salah direkam ulang: P8 (panel game belum terbuka, label menutupi panel), T1 (label langkah tidak muncul di halaman peringatan Edge karena Trusted Types, diganti label DOM murni), T9b (avatar belum sampai ke arena boxing). Tutorial direkam dalam tiga jalan (`tutorial.mjs`, `tutorial-akhir.mjs` untuk T10–T11, `tutorial-perbaikan.mjs` untuk T1/T9b), karena tab perekam crash satu kali setelah T9c dan batas registrasi server uji perlu direset dengan restart.
+
+### Catatan untuk naskah
+
+- Halaman peringatan sertifikat di **Edge** bertuliskan *Advanced* → *Continue to localhost (unsafe)*. Di **Chrome** tulisannya *Proceed*. Teks layar dan narasi T1 di NASKAH.md sudah disesuaikan menjadi "Continue atau Proceed".
+
+### Bug aplikasi yang ditemukan saat merekam
+
+- Tidak ada bug yang menghalangi perekaman, dan kode aplikasi tidak diubah. Satu crash tab ("Target crashed") terjadi di Edge headless setelah sekitar 9 menit merekam terus-menerus dengan GPU, kamera palsu, dan share kanvas di beberapa konteks sekaligus. Penyebabnya belum jelas (bisa batas memori Edge headless, bisa juga kebocoran di aplikasi). Belum terbukti sebagai bug HuddleSpace, tapi layak dicek: buka kantor lama (lebih dari 10 menit) dengan kamera dan share menyala, lalu pantau memori tab.
+
+### Yang belum terverifikasi / keterbatasan
+
+- **Narasi belum ada**: trek audio masih hening, menunggu `vo-promo.wav` / `vo-tutorial.wav` dari Moona.
+- **Suara aplikasi tidak terekam** (screencast hanya gambar). Bunyi ketukan, toa, dan suara mic tidak ada di video.
+- **Chrome browser (tab, address bar) tidak terlihat**, karena headless hanya merekam isi halaman. Di T1, alamat yang diketik tidak tampil, hanya halaman peringatan dan layar masuk.
+- **Kehalusan gerak**: sumber frame sekitar 11–18 fps yang dinaikkan ke 30 fps (frame diulang, bukan interpolasi), jadi gerakan cepat sedikit patah dibanding rekaman layar 60 fps.
+- Video belum ditonton dari awal sampai akhir secara real time oleh manusia. Yang saya periksa adalah frame contoh per adegan.
+
+### Commit
+
+Commit lokal "Video promosi + tutorial HuddleSpace (narasi menunggu Moona)", **tidak di-push** sesuai brief. File frame mentah dan klip antara tidak di-commit (tetap di folder scratch).
