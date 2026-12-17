@@ -1,12 +1,12 @@
-# Gather Rust di laptop kantor. Lihat README bagian "Deploy dengan Docker".
+# HuddleSpace di laptop kantor. Lihat README bagian "Deploy dengan Docker".
 #   docker compose up -d --build   # build + jalan di latar
 #   docker compose logs -f         # lihat log (kode OTP mode dev juga di sini)
 #   docker compose down            # berhenti (data tetap aman di volume)
 services:
   gather:
     build: .
-    image: gather-rust:latest
-    container_name: gather-rust
+    image: huddlespace:latest
+    container_name: huddlespace
     restart: unless-stopped
     # Konfigurasi kantor: kode undangan, Resend, GR_TLS_HOSTS, STUN/TURN. Salin dari .env.example.
     env_file: .env
@@ -23,8 +23,11 @@ services:
       - "8788:8788"
     volumes:
       # Database SQLite, backup, foto wajah, dan sertifikat HTTPS (data/certs).
+      # Nama volume "gather-data" warisan dari nama lama (Gather Rust): JANGAN diganti,
+      # supaya data yang sudah ada tetap terbaca.
       - gather-data:/app/data
     healthcheck:
+      # Nama binary "gather-rust" internal (nama crate), sengaja tidak diganti.
       test: ["CMD", "gather-rust", "healthcheck"]
       interval: 30s
       timeout: 5s

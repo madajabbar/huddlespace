@@ -1,4 +1,4 @@
-# LAPORAN — Gather Rust
+# LAPORAN — HuddleSpace
 
 ## Tahap 1 — Fondasi ruang (17 Desember 2026)
 
@@ -772,3 +772,117 @@ Tes interaksi dua akun, suara WebRTC dua arah, avatar foto, dan deploy Docker ti
 ### Commit
 
 Satu commit lokal: "Perbaikan bug testing Iofi". Tidak ada push.
+
+---
+
+## Ganti nama produk: HuddleSpace + nama ruang custom (18 Desember 2026)
+
+Sesuai `BRIEF-GANTI-NAMA-HUDDLESPACE.md`, produk ini sekarang bernama **HuddleSpace**. Perilaku aplikasi tidak berubah selain nama, plus satu fitur yang diminta brief: nama ruang yang bisa diganti admin.
+
+### Yang diganti (branding yang terlihat pengguna)
+
+- **Frontend:**
+  - Judul tab (`index.html` + `document.title` dari server).
+  - Kartu layar masuk/daftar: "Huddle**Space**" untuk nama bawaan, nama custom tampil apa adanya.
+  - Header di kantor: label badge space jadi "‹nama ruang› · kamu sedang di".
+  - Toast sambutan: "Selamat datang di ‹nama ruang›!".
+  - Judul form toa ("📢 Toa ‹nama ruang›") dan label banner toa ("‹nama› · TOA ‹NAMA RUANG›").
+  - Nama file unduhan rekaman: `‹nama-ruang›-rekaman-‹space›-‹waktu›.webm`, bawaan `huddlespace-rekaman-….webm`.
+  - Teks di pojok video rekaman.
+  - Neon besar di dinding utara kantor (dulu "GATHER RUST", sekarang nama ruang, berubah langsung). Lebarnya dibatasi 12 m untuk nama panjang.
+  - Layar TV placeholder.
+  - Komentar `style.css` / `fake-dom.mjs`.
+- **Backend:**
+  - Subjek dan isi email OTP/reset, plus tanda tangan email.
+  - Alamat pengirim bawaan Resend.
+  - Log "HuddleSpace berjalan di …".
+  - Nama sertifikat HTTPS lokal ("HuddleSpace CA lokal", hanya untuk sertifikat yang **baru dibuat**; sertifikat lama tetap bernama "Gather Rust CA lokal" sampai dibuat ulang dengan `gen-cert --force`).
+  - Doc comment crate.
+- **`shared/world.json`:** `name` jadi "Kantor HuddleSpace". Neon utara jadi `"text": "HUDDLESPACE", "brand": true`.
+- **README.md:**
+  - Judul dan isi.
+  - Bagian baru tentang nama ruang custom.
+  - Catatan untuk sertifikat lama ("Gather Rust CA lokal") dan aturan firewall lama.
+- **LAPORAN.md:** judul dan isi (nama produk), termasuk riwayat tahap sebelumnya. Riwayat commit tidak diubah.
+- **`docker-compose.yml`:** `image: huddlespace:latest`, `container_name: huddlespace`, plus komentar bahwa volume `gather-data` dan binary `gather-rust` adalah nama warisan.
+- **`.env.example`:** `RESEND_FROM=HuddleSpace <…>`.
+- **Komentar `Dockerfile` / `start.bat`:** `start.bat` tidak punya perintah `title`, jadi hanya komentarnya yang diganti.
+- **`scripts/buka-firewall.bat`:** nama aturan jadi "HuddleSpace 8788". README menyebut cara menghapus aturan lama "Gather Rust 8788".
+
+### Nama ruang custom oleh admin
+
+- **Penyimpanan:** tabel `settings` yang sudah ada (kunci `space_name`). **Tidak ada migrasi skema**, karena tabelnya sudah ada, jadi tidak perlu backup otomatis. Bila belum pernah diubah, nilainya `HuddleSpace`.
+- **Validasi** (`backend/src/brand.rs`, diulang di panel admin): dipangkas, tidak boleh kosong, maks 40 karakter (dihitung per karakter, bukan byte), satu baris tanpa karakter kontrol. Tanda seperti `<b>` boleh dan **disimpan apa adanya**. Klien selalu memasangnya sebagai teks (`textContent`), tidak pernah sebagai HTML. Uji memastikan `Tim <b>Hore</b>` tampil sebagai teks, tanpa elemen `<b>`.
+- **API:**
+  - `PUT /api/admin/space-name {name}`: 401 bila belum masuk, 403 bila bukan admin, 400 bila tidak valid.
+  - `GET /api/config` (publik, dipakai layar masuk) memuat `space_name`.
+- **Panel admin** (tombol 🛠️ Admin): bagian baru "Nama ruang" dengan kolom (maxlength 40) dan tombol **Simpan nama**. Enter juga menyimpan. Galat ditampilkan di bawah kolom.
+- **Berlaku langsung tanpa restart (pilihan saya):** server menyiarkan pesan WebSocket baru `space_name` ke semua yang online, dan `welcome` membawa `space_name` untuk yang baru masuk. Judul tab, header, neon dinding, dan label toa langsung berganti, dan pengguna lain mendapat toast "Nama ruang sekarang: …". Layar masuk membaca `/api/config` saat dibuka.
+- **Log audit:** aksi `set_space_name`, berisi siapa dan `dari "‹lama›" ke "‹baru›"`, dengan waktu. Ditulis dalam satu transaksi bersama penyimpanan. Tampil di panel admin sebagai "🏷️ Ganti nama ruang".
+- **Catatan:** `<title>` di HTML statis selalu "HuddleSpace". Nama custom dipasang oleh JavaScript begitu `/api/config` atau `welcome` diterima, jadi `curl` ke `/` selalu menampilkan HuddleSpace, sedangkan nama custom terlihat lewat `/api/config`. Saya tidak menyuntik nama ke HTML di server supaya penyajian file statis tetap sederhana.
+
+### Yang sengaja tidak diganti (internal)
+
+| Sisa | Di mana | Alasan |
+|---|---|---|
+| `gather-rust` / `gather_rust` | `backend/Cargo.toml`, `main.rs` (bantuan CLI), `tests/http_api.rs`, `Dockerfile`, `docker-compose.yml` healthcheck, README perintah `gather-rust backup` | nama crate/binary, dilarang diganti brief |
+| `gather.sqlite`, `gather-v‹n›-‹waktu›.sqlite` | `backend/src/db.rs`, tes | nama database/backup (data yang ada harus tetap terbaca) |
+| volume `gather-data` | `docker-compose.yml`, README | data Docker yang sudah ada; diberi komentar "warisan" |
+| service compose `gather` (`docker compose cp gather:…`, `exec gather`) | `docker-compose.yml`, README | tidak diminta brief; mengganti nama service membuat container baru dan mengubah semua perintah di README |
+| user Linux `gather` di image | `Dockerfile` | internal container, tidak terlihat pengguna |
+| `gather-rust-frontend` | `frontend/package.json` | nama paket internal npm |
+| `cd Gather-Rust` | README | nama folder proyek lokal (dilarang diganti; juga menentukan awalan nama volume Docker) |
+| `GR_*` | `.env`, config | variabel internal, dilarang diganti |
+| riwayat di LAPORAN (path `backend\target\debug\gather-rust.exe`, `data/gather.sqlite`) | LAPORAN.md | path sungguhan, bukan nama produk |
+| sertifikat lama "Gather Rust CA lokal" | disebut di README | sertifikat yang sudah dipercaya teman tetap berlaku; nama baru hanya untuk sertifikat baru |
+
+Tidak ada sebutan "Gather" (produk pihak ketiga) sebagai nama atau perbandingan merek di UI atau README. Hasil pencarian `grep -i "Gather[^-_.]"` di README, LAPORAN, dan `frontend/src` kosong. Penyebutan "semacam Gather" hanya ada di `BRIEF-CLAUDE-CODE.md` (brief lama, tidak saya ubah).
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+|---|---|
+| `cargo test` | lolos: 123 uji unit (baru: `space_name_validation`, `space_name_defaults_broadcasts_persists_and_is_audited`) + 14 uji HTTP (baru: `admin_can_rename_space_validated_persisted_and_audited`, termasuk "restart" state baru dari folder data yang sama) |
+| `cargo clippy --all-targets -- -D warnings` | lolos |
+| `cargo fmt --check` | lolos (setelah `cargo fmt` merapikan uji baru) |
+| `npm run build` | lolos; bundle yang disajikan memuat "HuddleSpace" dan tidak memuat "Gather Rust" |
+| `frontend/scripts/brand-check.mjs` (baru) | 33 pemeriksaan lolos, lihat di bawah |
+| `bug-check`, `media-check`, `ui-check`, `game-check`, `t3-check`, `scene-check`, `auth-check` | lolos |
+| `scripts/smoke.mjs` (+ `--tour`), `smoke-t2.mjs`, `smoke-t3.mjs` | lolos |
+
+Isi `brand-check.mjs` (klien asli di Node, server uji sungguhan, dua akun online sekaligus):
+- Nama bawaan HuddleSpace terlihat di `/api/config`, kartu masuk, judul tab, header, sambutan, dan neon.
+- Penolakan: non-admin 403, belum masuk 401, kosong 400, 41 karakter 400. Penolakan tidak mengubah nama.
+- Lewat panel admin: kolom kosong ditolak sebelum dikirim. Nama `Tim <b>Hore</b>` disimpan, lalu di klien lain yang sedang online header, judul tab, toast, dan lebar neon berganti tanpa reload. Tanda HTML tampil sebagai teks. Awalan file rekaman jadi `tim-b-hore-b-rekaman-…`.
+- Form dan banner toa memakai nama ruang.
+- Layar masuk menampilkan nama baru.
+- Log audit berisi `dari "HuddleSpace" ke "Tim <b>Hore</b>"`.
+- Nama dikembalikan ke HuddleSpace di akhir.
+
+**Bukti curl** (server uji debug di port 8795, data sementara):
+```
+$ curl -s http://127.0.0.1:8795/ | grep -o "<title>[^<]*</title>"
+<title>HuddleSpace</title>
+$ curl -s -b ck.txt -X PUT -d '{"name":"Kantor Uji Curl"}' …/api/admin/space-name   → {"space_name":"Kantor Uji Curl"}
+(server uji dimatikan lalu dinyalakan lagi)
+$ curl -s …/api/config   → {"email_dev_mode":true,"registration_open":true,"space_name":"Kantor Uji Curl"}
+$ curl -s -b ck.txt -X PUT -d '{"name":"HuddleSpace"}' …/api/admin/space-name   → {"space_name":"HuddleSpace"}
+$ curl -s …/api/config   → {…,"space_name":"HuddleSpace"}
+log server: "HuddleSpace berjalan di http://localhost:8795"
+audit: set_space_name dari "HuddleSpace" ke "Kantor Uji Curl" … dari "Kantor Uji Curl" ke "HuddleSpace"
+```
+
+### Catatan proses
+
+- Sebuah server debug lain sedang berjalan dari `backend\target\debug\gather-rust.exe` (PID 20900, dinyalakan 17 Des 23:45, bukan oleh saya). Proses itu tidak saya matikan. Build dan uji memakai `CARGO_TARGET_DIR` terpisah di folder scratch, sehingga exe yang sedang dipakai tidak tersentuh. Server tersebut masih menjalankan versi lama dan perlu di-restart dengan build baru untuk melihat HuddleSpace.
+- Semua akun uji (`smk_*`) hanya ada di database sementara folder scratch. `data/gather.sqlite` tidak dibuka sama sekali di putaran ini, dan tidak ada data yang dihapus.
+
+### Yang belum terverifikasi
+
+- **Tampilan visual di browser sungguhan** (kartu masuk, header, neon, panel admin). Browser automation tidak dipakai sesuai brief. Verifikasi memakai DOM tiruan dan curl.
+- **Docker** (`image`/`container_name` baru) belum dijalankan, karena Docker tidak terpasang di laptop ini. Catatan untuk deploy yang sudah ada: `docker compose up -d` akan membuat container baru bernama `huddlespace` dan menghapus container lama `gather-rust`. Volume `gather-data` tetap dipakai, jadi data aman.
+- **Email Resend sungguhan** dengan subjek baru (tanpa API key).
+
+### Commit
+
+Satu commit "Branding HuddleSpace + nama ruang custom oleh admin", lalu `git push origin HEAD:main` sesuai brief.

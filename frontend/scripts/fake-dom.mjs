@@ -1,6 +1,6 @@
 // DOM + media tiruan minimal untuk menjalankan modul frontend di Node tanpa
 // browser (dipakai ui-check.mjs dan game-check.mjs). Bukan emulator lengkap:
-// hanya API yang dipakai kode Gather Rust (elemen, kelas, event + bubbling,
+// hanya API yang dipakai kode HuddleSpace (elemen, kelas, event + bubbling,
 // selector sederhana, canvas 2D no-op, MediaStream/MediaRecorder/AudioContext).
 const camel = (s) => s.replace(/-([a-z])/g, (_, c) => c.toUpperCase());
 class Node {}

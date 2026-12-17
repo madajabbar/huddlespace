@@ -6,6 +6,8 @@
 // tab yang disembunyikan memperlambat gambar video; hanya merekam apa yang
 // diterima browser perekam (space yang sama).
 
+import { spaceName } from './brand.js';
+
 const W = 1280, H = 720, FPS = 25;
 
 function pickMime() {
@@ -88,7 +90,7 @@ export class SpaceRecorder {
     g.font = '700 22px Segoe UI, system-ui, sans-serif';
     g.textBaseline = 'middle';
     g.fillStyle = '#f2cc8f';
-    g.fillText(`Gather Rust · ${sc.title}`, 18, 22);
+    g.fillText(`${spaceName()} · ${sc.title}`, 18, 22);
     const s = this.seconds;
     g.fillStyle = '#ff5a5f';
     g.textAlign = 'right';

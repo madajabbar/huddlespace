@@ -1,6 +1,8 @@
-# Gather Rust
+# HuddleSpace
 
 Kantor virtual 3D untuk teman-teman kantor: avatar chibi berjalan di kantor city-pop hangat, dengan meja personal space yang bisa di-claim, ruang meeting, pantry, sudut game, dan chat yang tercakup space.
+
+**Nama ruang bisa diganti admin.** HuddleSpace adalah nama bawaan. Admin bisa menggantinya (mis. jadi nama tim atau kantornya) lewat tombol 🛠️ Admin di toolbar → *Nama ruang*. Nama itu tampil di judul tab, layar masuk, header, sambutan, toa, neon di dinding kantor, dan awalan nama file rekaman. Perubahan langsung berlaku untuk semua yang sedang online, tersimpan di database (bertahan saat server restart), dan tercatat di log audit. Batasnya: tidak kosong, maks 40 karakter, teks satu baris.
 
 - **Backend:** Rust (Axum + Tokio), SQLite lokal, WebSocket untuk presence, gerak, chat, dan claim meja.
 - **Frontend:** Vite + JavaScript + Three.js. Hasil build disajikan backend: satu proses, satu port.
@@ -59,7 +61,7 @@ Saat mengembangkan frontend: jalankan backend seperti di atas, lalu `cd frontend
 | `GR_TLS_HOSTS` | *(kosong)* | IP/nama laptop kantor untuk sertifikat, dipisah koma, mis. `192.168.1.20,laptop-kantor`. Wajib di Docker |
 | `GR_TLS_CERT`, `GR_TLS_KEY` | *(kosong)* | Pakai sertifikat sendiri (PEM) sebagai ganti `GR_TLS_AUTO` |
 | `RESEND_API_KEY` | *(kosong)* | Kunci API Resend untuk email OTP. Kosong = **mode dev**: email tidak dikirim, kode OTP dicatat di log server |
-| `RESEND_FROM` | `Gather Rust <onboarding@resend.dev>` | Alamat pengirim, harus dari domain yang sudah diverifikasi di Resend |
+| `RESEND_FROM` | `HuddleSpace <onboarding@resend.dev>` | Alamat pengirim, harus dari domain yang sudah diverifikasi di Resend |
 | `GR_OTP_IP_LIMIT` | `20` | Maks permintaan kode OTP per IP per jam |
 | `GR_TRUST_PROXY` | `0` | `1` hanya bila di belakang reverse proxy milikmu sendiri (percayai `X-Forwarded-For`) |
 
@@ -158,10 +160,10 @@ Catatan: uji asap dan cek yang memakai server **membuat akun uji** (`smk_…`) d
 - **Batas laju:** maks 5 kode per email per jam, `GR_OTP_IP_LIMIT` permintaan kode per IP per jam, dan 30 percobaan kode per IP per 10 menit.
 - **Mengisi `RESEND_API_KEY`:**
   1. Buat akun di resend.com, verifikasi domain kantor (Domains → Add), lalu buat API key (API Keys → Create, izin *Sending access*).
-  2. Di `.env` isi `RESEND_API_KEY=re_…` dan `RESEND_FROM=Gather Rust <kantor@domainmu.com>`.
+  2. Di `.env` isi `RESEND_API_KEY=re_…` dan `RESEND_FROM=HuddleSpace <kantor@domainmu.com>`.
   3. Restart server. Log tidak lagi menampilkan "MODE DEV".
   4. Jangan pernah commit `.env`.
-- **Mode dev** (tanpa API key): layar daftar menampilkan catatan mode dev, dan kode muncul di log server seperti `[MODE DEV] Email ke a@b.c — Kode verifikasi akun Gather Rust: kode OTP 123456`. Di Docker, lihat dengan `docker compose logs -f`.
+- **Mode dev** (tanpa API key): layar daftar menampilkan catatan mode dev, dan kode muncul di log server seperti `[MODE DEV] Email ke a@b.c — Kode verifikasi akun HuddleSpace: kode OTP 123456`. Di Docker, lihat dengan `docker compose logs -f`.
 
 ## HTTPS lokal (wajib untuk mic, kamera, share dari laptop teman)
 
@@ -183,7 +185,7 @@ Browser hanya mengizinkan mic, kamera, dan share screen di `https://` (atau `loc
   3. Cara cepat lewat PowerShell: `Import-Certificate -FilePath .\ca.crt -CertStoreLocation Cert:\CurrentUser\Root`
 - **macOS:**
   1. Klik dua kali `ca.crt` (masuk ke Keychain Access, keychain *login*).
-  2. Cari "Gather Rust CA lokal", klik dua kali → *Trust* → *When using this certificate*: **Always Trust**.
+  2. Cari "HuddleSpace CA lokal" (sertifikat yang dibuat sebelum ganti nama: "HuddleSpace CA lokal"), klik dua kali → *Trust* → *When using this certificate*: **Always Trust**.
   3. Tutup jendela, masukkan password Mac, lalu restart browser.
   4. Lewat Terminal: `sudo security add-trusted-cert -d -r trustRoot -k /Library/Keychains/System.keychain ca.crt`
 - **Firefox** memakai daftar sertifikat sendiri: Settings → Privacy & Security → Certificates → *View Certificates* → *Authorities* → *Import* → centang "Trust this CA to identify websites". Alternatifnya, di `about:config` set `security.enterprise_roots.enabled` = `true`.
@@ -196,7 +198,7 @@ Setelah itu teman membuka **`https://192.168.1.20:8788`** (IP laptop kantor). Ge
 1. Klik kanan `scripts\buka-firewall.bat` → *Run as administrator*. Ini membuka TCP 8788 untuk jaringan *Private*.
 2. Pastikan jaringan Wi-Fi kantor di Windows bertipe **Private** (Settings → Network → properti Wi-Fi).
 3. Docker Desktop di Windows biasanya sudah membuat aturannya sendiri saat port dipublikasikan.
-4. Untuk menghapus aturan nanti: `netsh advfirewall firewall delete rule name="Gather Rust 8788"`.
+4. Untuk menghapus aturan nanti: `netsh advfirewall firewall delete rule name="HuddleSpace 8788"` (aturan dari sebelum ganti nama: `name="HuddleSpace 8788"`).
 
 ## Deploy dengan Docker (laptop kantor)
 
@@ -209,12 +211,12 @@ Setelah itu teman membuka **`https://192.168.1.20:8788`** (IP laptop kantor). Ge
 **Pertama kali:**
 
 ```powershell
-cd Gather-Rust
+cd Gather-Rust              # folder proyek (nama folder lama dipertahankan, lihat catatan volume di bawah)
 copy .env.example .env      # macOS/Linux: cp .env.example .env
 # Edit .env:
 #   GR_INVITE_CODE=kode-rahasia-kantor
 #   GR_TLS_HOSTS=192.168.1.20          (IP LAN laptop kantor)
-#   RESEND_API_KEY=re_...  RESEND_FROM=Gather Rust <kantor@domainmu.com>   (boleh kosong = mode dev)
+#   RESEND_API_KEY=re_...  RESEND_FROM=HuddleSpace <kantor@domainmu.com>   (boleh kosong = mode dev)
 docker compose up -d --build   # build image (pertama kali ±5–15 menit) lalu jalan di latar
 docker compose ps              # STATUS harus "healthy" setelah ±20 detik
 docker compose logs -f         # log server (Ctrl+C untuk keluar dari log, server tetap jalan)
@@ -234,7 +236,7 @@ Bagikan ke teman: alamat **`https://<IP-laptop-kantor>:8788`**, file **`ca.crt`*
 | Salin semua data ke laptop | `docker compose cp gather:/app/data ./backup-data` (database, backup, foto, sertifikat) |
 | Ganti kode undangan | ubah `GR_INVITE_CODE` di `.env` → `docker compose up -d` |
 
-Container otomatis jalan lagi setelah laptop restart (`restart: unless-stopped`, selama Docker Desktop diset "Start when you sign in"). Data ada di volume Docker `gather-data`, jadi `docker compose down` **tidak** menghapus data. **Jangan** memakai `docker compose down -v` atau `docker volume rm`, karena itu menghapus database.
+Container otomatis jalan lagi setelah laptop restart (`restart: unless-stopped`, selama Docker Desktop diset "Start when you sign in"). Data ada di volume Docker `gather-data` (nama warisan dari sebelum ganti nama, sengaja tidak diganti; Docker menambahkan nama folder proyek di depannya, jadi jalankan compose dari folder yang sama seperti sebelumnya), jadi `docker compose down` **tidak** menghapus data. **Jangan** memakai `docker compose down -v` atau `docker volume rm`, karena itu menghapus database.
 
 ## Tanpa Docker: start.bat
 

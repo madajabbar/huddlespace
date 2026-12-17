@@ -1,6 +1,6 @@
 @echo off
 setlocal
-rem Gather Rust tanpa Docker (Windows). Klik dua kali atau jalankan dari CMD.
+rem HuddleSpace tanpa Docker (Windows). Klik dua kali atau jalankan dari CMD.
 rem Prasyarat: Rust (rustup) dan Node.js. Lihat README.
 cd /d "%~dp0"
 

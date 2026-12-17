@@ -3,6 +3,7 @@ import './style.css';
 import { api } from './api.js';
 import { h } from './util.js';
 import { Game } from './game.js';
+import { PRODUCT_NAME, setSpaceName } from './brand.js';
 
 const root = document.getElementById('root');
 
@@ -17,6 +18,12 @@ async function boot() {
   }
 }
 
+/** Judul kartu masuk: "Huddle<span>Space</span>" untuk nama bawaan, nama ruang custom apa adanya (teks). */
+function brandTitle(name) {
+  const n = typeof name === 'string' && name.trim() ? name.trim() : PRODUCT_NAME;
+  return n === PRODUCT_NAME ? h('h1', {}, 'Huddle', h('span', {}, 'Space')) : h('h1', { class: 'custom' }, n);
+}
+
 /** Masuk ke kantor. Akun lama tanpa email diminta melengkapi email (boleh nanti). */
 function enter(user) {
   const game = new Game(root, user);
@@ -26,6 +33,8 @@ function enter(user) {
 }
 
 function showAuth(cfg) {
+  // Nama ruang (bawaan HuddleSpace, bisa diubah admin) untuk judul tab & kartu masuk.
+  setSpaceName(cfg.space_name);
   const regOpen = cfg.registration_open;
   const devMode = !!cfg.email_dev_mode;
   root.innerHTML = '';
@@ -171,7 +180,7 @@ function showAuth(cfg) {
   });
 
   root.append(h('div', { class: 'auth' }, h('div', { class: 'auth-card' },
-    h('div', { class: 'brand' }, h('div', { class: 'brand-mark' }, '🏙️'), h('h1', {}, 'Gather ', h('span', {}, 'Rust'))),
+    h('div', { class: 'brand' }, h('div', { class: 'brand-mark' }, '🏙️'), brandTitle(cfg.space_name)),
     h('p', { class: 'auth-sub' }, 'Kantor virtual kita — meja, ruang meeting, pantry, dan sudut game.'),
     tabs,
     form,

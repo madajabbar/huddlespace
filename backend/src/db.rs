@@ -703,6 +703,32 @@ impl Db {
         })
     }
 
+    /// Nama ruang saat ini (bawaan HuddleSpace bila belum pernah diubah admin).
+    pub fn space_name(&self) -> rusqlite::Result<String> {
+        Ok(self
+            .get_setting(crate::brand::SPACE_NAME_SETTING)?
+            .unwrap_or_else(|| crate::brand::PRODUCT_NAME.to_string()))
+    }
+
+    /// Simpan nama ruang baru dan catat di log audit (siapa, dari apa ke apa)
+    /// dalam satu transaksi. Nama harus sudah divalidasi.
+    pub fn set_space_name(&self, by_user: i64, name: &str) -> rusqlite::Result<String> {
+        let old = self.space_name()?;
+        self.with(|c| {
+            let tx = c.unchecked_transaction()?;
+            tx.execute(
+                "INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![crate::brand::SPACE_NAME_SETTING, name],
+            )?;
+            tx.execute(
+                "INSERT INTO audit_log (ts, user_id, action, detail) VALUES (?1, ?2, 'set_space_name', ?3)",
+                params![now_secs(), by_user, format!("dari \"{old}\" ke \"{name}\"")],
+            )?;
+            tx.commit()
+        })?;
+        Ok(old)
+    }
+
     pub fn set_setting(&self, key: &str, value: &str) -> rusqlite::Result<()> {
         self.with(|c| {
             c.execute("INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![key, value])

@@ -1,4 +1,4 @@
-/* Gather Rust — kantor city-pop hangat: kayu walnut, kuningan, krem, neon lembut. */
+/* HuddleSpace — kantor city-pop hangat: kayu walnut, kuningan, krem, neon lembut. */
 :root {
   --walnut-900: #1d1411;
   --walnut-800: #2a1d17;
@@ -266,6 +266,9 @@ kbd {
 .chip.active { background: var(--brass); color: var(--walnut-900); border-color: var(--brass); font-weight: 700; }
 .admin-grid { display: flex; gap: 12px; align-items: flex-end; flex-wrap: wrap; }
 .admin-grid .field { width: 120px; margin: 0; }
+.admin-grid.admin-name .field { flex: 1 1 260px; width: auto; }
+.space-badge .label .brand-name { color: var(--brass-soft); font-weight: 700; }
+.brand h1.custom { overflow-wrap: anywhere; }
 .claims-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 8px; }
 .claims-table td, .claims-table th { padding: 7px 6px; border-bottom: 1px solid rgba(214,165,78,.15); text-align: left; }
 .claims-table th { color: var(--muted); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: 1px; }

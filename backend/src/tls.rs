@@ -67,9 +67,9 @@ fn ca_params() -> Result<CertificateParams, String> {
     let mut p = CertificateParams::new(Vec::<String>::new()).map_err(|e| e.to_string())?;
     p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     p.distinguished_name
-        .push(DnType::CommonName, "Gather Rust CA lokal");
+        .push(DnType::CommonName, "HuddleSpace CA lokal");
     p.distinguished_name
-        .push(DnType::OrganizationName, "Gather Rust (kantor lokal)");
+        .push(DnType::OrganizationName, "HuddleSpace (kantor lokal)");
     p.key_usages = vec![
         KeyUsagePurpose::KeyCertSign,
         KeyUsagePurpose::CrlSign,
@@ -127,7 +127,7 @@ pub fn ensure_certs(dir: &Path, hosts: &[String], force: bool) -> Result<bool, S
 
     // Sertifikat server: masa berlaku < 825 hari (batas macOS/iOS untuk semua sertifikat TLS).
     let mut p = CertificateParams::new(hosts.clone()).map_err(|e| e.to_string())?;
-    p.distinguished_name.push(DnType::CommonName, "Gather Rust");
+    p.distinguished_name.push(DnType::CommonName, "HuddleSpace");
     p.extended_key_usages = vec![ExtendedKeyUsagePurpose::ServerAuth];
     p.key_usages = vec![
         KeyUsagePurpose::DigitalSignature,

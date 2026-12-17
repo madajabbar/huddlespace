@@ -159,6 +159,8 @@ pub struct Hub {
     next_session: u32,
     /// Generator acak (dadu, jeda Duel Refleks). Bisa di-seed di tes.
     rng: u64,
+    /// Nama ruang (cache dari tabel settings).
+    space_name: String,
 }
 
 fn parse_grid(s: &str) -> Option<(u32, u32)> {
@@ -192,6 +194,7 @@ impl Hub {
             .collect();
         let world_json = Arc::new(serde_json::to_value(&*world).map_err(|e| e.to_string())?);
         let vehicles = motion::vehicles_from(&world);
+        let space_name = db.space_name().map_err(|e| e.to_string())?;
         Ok(Hub {
             def,
             world,
@@ -212,6 +215,7 @@ impl Hub {
                 use rand_core::{OsRng, RngCore};
                 OsRng.next_u64() | 1
             },
+            space_name,
         })
     }
 
@@ -384,6 +388,7 @@ impl Hub {
                 vehicles: self.vehicle_views(),
                 boxing: self.fighter_views(),
                 toa: self.toa_view(now),
+                space_name: self.space_name.clone(),
             },
         ));
         out.extend(self.recompute());
@@ -859,6 +864,25 @@ impl Hub {
     /// Ubah jumlah meja (baris × kolom). Meja yang hilang tapi masih di-claim
     /// hanya dilepas bila `force` (konfirmasi admin); kalau tidak, dikembalikan
     /// sebagai konflik dan tidak ada yang berubah.
+    /// Ganti nama ruang (admin; nama sudah divalidasi `brand::validate_space_name`).
+    /// Tersimpan + tercatat di audit, lalu disiarkan ke semua yang online.
+    pub fn set_space_name(&mut self, admin: PlayerId, name: &str) -> Result<Outbox, String> {
+        self.db
+            .set_space_name(admin, name)
+            .map_err(|e| e.to_string())?;
+        self.space_name = name.to_string();
+        Ok(self.broadcast(
+            ServerMsg::SpaceName {
+                name: self.space_name.clone(),
+            },
+            None,
+        ))
+    }
+
+    pub fn space_name(&self) -> &str {
+        &self.space_name
+    }
+
     pub fn set_grid(
         &mut self,
         admin: PlayerId,
@@ -954,6 +978,42 @@ mod tests {
     use super::testkit::*;
     use super::*;
     use crate::world::desk_id;
+
+    #[test]
+    fn space_name_defaults_broadcasts_persists_and_is_audited() {
+        let mut s = setup(2);
+        assert_eq!(s.h.space_name(), "HuddleSpace", "bawaan");
+        let out = s.h.set_space_name(1, "Tim Hore").unwrap();
+        let by = by_recipient(&out);
+        for id in [1, 2] {
+            assert!(
+                by[&id]
+                    .iter()
+                    .any(|m| matches!(m, ServerMsg::SpaceName { name } if name == "Tim Hore")),
+                "semua yang online menerima nama baru"
+            );
+        }
+        // Yang baru masuk menerima nama di welcome.
+        let out = s.h.join(
+            JoinInfo {
+                id: 3,
+                name: "P3".into(),
+                avatar: Avatar::default(),
+                is_admin: false,
+                photo: None,
+            },
+            s.t,
+        );
+        assert!(out.iter().any(|(to, m)| *to == 3
+            && matches!(m, ServerMsg::Welcome { space_name, .. } if space_name == "Tim Hore")));
+        // "Restart": hub baru dari DB yang sama tetap memakai nama baru.
+        let h2 = Hub::new(WorldDef::embedded(), s.db.clone()).unwrap();
+        assert_eq!(h2.space_name(), "Tim Hore");
+        let audit = s.db.recent_audit(5).unwrap();
+        assert!(audit.iter().any(|a| a.action == "set_space_name"
+            && a.user_id == Some(1)
+            && a.detail == "dari \"HuddleSpace\" ke \"Tim Hore\""));
+    }
 
     #[test]
     fn join_sends_welcome_and_notifies_others() {

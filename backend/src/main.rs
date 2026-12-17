@@ -239,7 +239,7 @@ async fn main() {
     let service = app::router(state).into_make_service_with_connect_info::<SocketAddr>();
     let scheme = if tls_files.is_some() { "https" } else { "http" };
     tracing::info!(
-        "Gather Rust berjalan di {scheme}://localhost:{}",
+        "HuddleSpace berjalan di {scheme}://localhost:{}",
         config.port
     );
     if config.host.is_unspecified() {

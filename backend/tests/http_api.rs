@@ -30,6 +30,16 @@ impl Api {
         }
     }
 
+    /// "Restart server": state + router baru dari folder data yang sama.
+    fn restart(self) -> Api {
+        let state = AppState::new(Config::for_tests(self._dir.path().to_path_buf())).unwrap();
+        Api {
+            app: router(state.clone()),
+            state,
+            _dir: self._dir,
+        }
+    }
+
     /// Kode OTP terakhir yang "dikirim" mode dev ke alamat ini.
     fn otp(&self, email: &str) -> String {
         self.state
@@ -694,4 +704,75 @@ async fn otp_requests_are_rate_limited_per_email() {
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
     // Jeda kirim ulang 60 detik: hanya satu kode reset yang benar-benar dikirim.
     assert_eq!(count() - before, 1);
+}
+
+#[tokio::test]
+async fn admin_can_rename_space_validated_persisted_and_audited() {
+    let api = Api::new();
+    let (s, body, _) = api.call("GET", "/api/config", None, None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        body["space_name"], "HuddleSpace",
+        "nama bawaan di layar masuk"
+    );
+    let (_, _, admin) = api.register("mada").await;
+    let admin = admin.unwrap();
+    let (_, _, user) = api.register("moona").await;
+    let user = user.unwrap();
+    let put = |cookie: Option<String>, name: Value| {
+        let api = &api;
+        async move {
+            api.call(
+                "PUT",
+                "/api/admin/space-name",
+                cookie.as_deref(),
+                Some(json!({ "name": name })),
+            )
+            .await
+        }
+    };
+
+    // Bukan admin / belum masuk: ditolak.
+    let (s, ..) = put(Some(user.clone()), json!("Kantor Moona")).await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    let (s, ..) = put(None, json!("Kantor Siapa")).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    // Kosong / terlalu panjang / multi-baris: ditolak.
+    for bad in [json!("   "), json!("x".repeat(41)), json!("dua\nbaris")] {
+        let (s, body, _) = put(Some(admin.clone()), bad.clone()).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{bad} → {body}");
+    }
+    let (_, body, _) = api.call("GET", "/api/config", None, None).await;
+    assert_eq!(
+        body["space_name"], "HuddleSpace",
+        "penolakan tidak mengubah nama"
+    );
+
+    // Admin mengganti nama (dipangkas).
+    let (s, body, _) = put(Some(admin.clone()), json!("  Tim <Hore>  ")).await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert_eq!(body["space_name"], "Tim <Hore>");
+    let (_, body, _) = api.call("GET", "/api/config", None, None).await;
+    assert_eq!(body["space_name"], "Tim <Hore>");
+    let (_, body, _) = api
+        .call("GET", "/api/admin/audit", Some(&admin), None)
+        .await;
+    assert!(
+        body["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["action"] == "set_space_name"
+                && i["who"] == "MADA"
+                && i["detail"] == "dari \"HuddleSpace\" ke \"Tim <Hore>\""),
+        "{body}"
+    );
+
+    // Restart server: nama tetap.
+    let api = api.restart();
+    let (_, body, _) = api.call("GET", "/api/config", None, None).await;
+    assert_eq!(
+        body["space_name"], "Tim <Hore>",
+        "nama bertahan setelah restart"
+    );
 }

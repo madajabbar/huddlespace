@@ -2,6 +2,7 @@
 // Banner tampil di layar semua orang (nama + isi + sisa waktu). Tombol berhenti
 // hanya untuk pengumum; admin bisa mematikan toa orang lain.
 import { h } from '../util.js';
+import { spaceName } from '../brand.js';
 
 export class ToaUi {
   constructor(stage, { onStop, onAdminStop, onActivateAudio }) {
@@ -32,7 +33,7 @@ export class ToaUi {
     }
     this.el.classList.remove('hidden');
     this.endAt = opts.endAt;
-    this.who.textContent = `${toa.name} · TOA`;
+    this.who.textContent = `${toa.name} · TOA ${spaceName().toUpperCase()}`;
     this.text.textContent = toa.text;
     const mine = !!opts.mine;
     this.stopBtn.classList.toggle('hidden', !mine);
@@ -56,7 +57,7 @@ export class ToaUi {
     const send = h('button', { class: 'btn', type: 'submit' }, '📢 Umumkan');
     const cancel = h('button', { class: 'btn ghost', type: 'button', onclick: () => this.closeCompose() }, 'Batal');
     const form = h('form', { class: 'modal toa-modal' },
-      h('h2', {}, '📢 Toa pengumuman'),
+      h('h2', {}, `📢 Toa ${spaceName()}`),
       h('p', { class: 'sub' }, 'Teks tampil sebagai banner di semua layar. Bila mic menyala, suaramu terdengar semua orang selama toa aktif (maks 30 detik).'),
       h('label', { class: 'field' }, h('span', {}, 'Isi pengumuman'), ta),
       err,

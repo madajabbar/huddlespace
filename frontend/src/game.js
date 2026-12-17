@@ -26,6 +26,7 @@ import { openAvatarEditor } from './ui/avatarEditor.js';
 import { openEmailDialog } from './ui/emailUi.js';
 import { openAdmin } from './ui/admin.js';
 import { h } from './util.js';
+import { spaceName, setSpaceName, spaceSlug, onSpaceName } from './brand.js';
 
 const INTERP_DELAY = 0.12; // detik: posisi orang lain dirender sedikit di belakang untuk interpolasi halus
 const KNOCK_UI_RANGE = 1.4;
@@ -230,6 +231,7 @@ export class Game {
           onRelease: (desk) => this.net.send({ t: 'admin_release', desk }),
           onUnlock: (room) => this.net.send({ t: 'admin_unlock', room }),
           toast: (m) => this.hud.toast(m),
+          spaceName: spaceName(),
         }),
         logout: () => this.logout(),
       },
@@ -261,6 +263,8 @@ export class Game {
     this.sun = sun;
     this.scene.add(sun, sun.target);
     this.office = new Office(this.scene);
+    // Neon nama ruang ikut berubah saat admin mengganti nama.
+    onSpaceName((n) => this.office.setBrandName(n));
     this.vehicles = new Vehicles(this.scene);
     // Penanda tujuan klik-untuk-jalan.
     const ring = new THREE.Mesh(new THREE.RingGeometry(0.28, 0.4, 32), new THREE.MeshBasicMaterial({ color: '#7ef0ff', transparent: true, opacity: 0.9, depthWrite: false }));
@@ -303,7 +307,7 @@ export class Game {
     this.initToolbar(world);
     // Pose duduk mengikuti tinggi kursi di layout baru.
     for (const p of this.players.values()) this.applyPose(p);
-    if (first) this.hud.toast('Selamat datang! Jalan dengan WASD/panah, klik lantai, atau joystick. E untuk duduk/naik kendaraan.', { timeout: 5000 });
+    if (first) this.hud.toast(`Selamat datang di ${spaceName()}! Jalan dengan WASD/panah, klik lantai, atau joystick. E untuk duduk/naik kendaraan.`, { timeout: 5000 });
   }
 
   zoneAt(x, z) {
@@ -446,6 +450,8 @@ export class Game {
   onMessage(m) {
     switch (m.t) {
       case 'welcome': {
+        this.knownSpaceName = m.space_name;
+        setSpaceName(m.space_name);
         for (const id of [...this.players.keys()]) this.removePlayer(id);
         this.claims = m.claims;
         this.locks = m.locks || [];
@@ -680,6 +686,12 @@ export class Game {
         });
         break;
       }
+      case 'space_name':
+        // Admin mengganti nama ruang: berlaku langsung (judul tab, header, neon, toa, rekaman).
+        if (m.name !== this.knownSpaceName) this.hud.toast(`Nama ruang sekarang: ${m.name}`);
+        this.knownSpaceName = m.name;
+        setSpaceName(m.name);
+        break;
       case 'layout':
         this.setWorld(m.world);
         this.hud.toast('Denah kantor diperbarui oleh admin.');
@@ -1473,7 +1485,7 @@ export class Game {
     const blob = await rec.stop();
     const stamp = new Date().toISOString().slice(0, 16).replace(/[:T]/g, '-');
     const slug = (this.recSpace || 'space').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-    const name = `rekaman-${slug}-${stamp}.webm`;
+    const name = `${spaceSlug()}-rekaman-${slug}-${stamp}.webm`;
     if (blob.size) {
       downloadBlob(blob, name);
       this.hud.toast(`Rekaman disimpan: ${name}`, { timeout: 6000 });

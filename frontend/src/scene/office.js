@@ -1,6 +1,7 @@
 // Membangun kantor 3D dari layout yang dikirim server (/ws welcome / layout).
 // Semua posisi berasal dari data; tidak ada koordinat ruangan di kode ini.
 import * as THREE from 'three';
+import { spaceName } from '../brand.js';
 import { woodFloor, floorTexture, deskRug, textTexture, skyline, screenTexture, emojiTexture } from './textures.js';
 
 const matCache = new Map();
@@ -99,7 +100,7 @@ const BUILDERS = {
   tv(g, f) {
     const { w } = f;
     box(g, w, w * 0.5, 0.08, mat('#120d14'), 0, 1.5, 0);
-    const t = screenTexture('Gather Rust', 'Share screen hadir di Tahap 2');
+    const t = screenTexture('HuddleSpace', 'Share screen hadir di Tahap 2');
     const scr = new THREE.Mesh(new THREE.PlaneGeometry(w - 0.12, w * 0.5 - 0.12), new THREE.MeshBasicMaterial({ map: t }));
     scr.position.set(0, 1.5, 0.05);
     g.add(scr);
@@ -502,11 +503,34 @@ export class Office {
     for (const [room, v] of this.doorLocks) v.group.visible = set.has(room);
   }
 
+  /** Neon bertanda `brand` menampilkan nama ruang (berubah langsung saat admin menggantinya). */
+  setBrandName(name) {
+    for (const n of this.neons) {
+      if (!n.brand) continue;
+      const { mesh, dc } = n;
+      const t = this.neonTexture(name.toUpperCase(), dc);
+      mesh.material.map.dispose();
+      mesh.material.map = t;
+      mesh.material.needsUpdate = true;
+      mesh.geometry.dispose();
+      mesh.geometry = this.neonGeometry(t, dc);
+    }
+  }
+
+  neonTexture(text, dc) {
+    return textTexture(text, { font: `800 72px Segoe UI, system-ui, sans-serif`, color: '#fff7fb', glow: dc.color, pad: 40 });
+  }
+
+  neonGeometry(t, dc) {
+    // Nama ruang custom bisa panjang (maks 40 karakter): lebar dibatasi 12 m.
+    const hgt = Math.min(dc.size || 0.6, 12 / t.userData.aspect);
+    return new THREE.PlaneGeometry(hgt * t.userData.aspect, hgt);
+  }
+
   buildNeon(dc) {
-    const t = textTexture(dc.text, { font: `800 72px Segoe UI, system-ui, sans-serif`, color: '#fff7fb', glow: dc.color, pad: 40 });
+    const t = this.neonTexture(dc.brand ? spaceName().toUpperCase() : dc.text, dc);
     const m = new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
-    const hgt = dc.size || 0.6;
-    const mesh = new THREE.Mesh(new THREE.PlaneGeometry(hgt * t.userData.aspect, hgt), m);
+    const mesh = new THREE.Mesh(this.neonGeometry(t, dc), m);
     // `y` di world.json bila ada (neon di samping pintu, tidak menimpa papan nama pintu).
     const y = typeof dc.y === 'number' ? dc.y : dc.face === 'W' || dc.face === 'E' ? (dc.x > 1 && dc.x < 59 ? 1.9 : 2.4) : 2.4;
     mesh.position.set(dc.x, y, dc.z);
@@ -516,7 +540,7 @@ export class Office {
     const off = { S: [0, 0, 0.6], N: [0, 0, -0.6], E: [0.6, 0, 0], W: [-0.6, 0, 0] }[dc.face] || [0, 0, 0];
     light.position.set(dc.x + off[0], y, dc.z + off[2]);
     this.root.add(light);
-    this.neons.push({ mesh, light, phase: dc.x * 1.3 });
+    this.neons.push({ mesh, light, phase: dc.x * 1.3, brand: !!dc.brand, dc });
   }
 
   /** Dinding kayu yang menghalangi pandangan kamera ke avatar dibuat transparan. */

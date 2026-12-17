@@ -31,6 +31,7 @@ use tower_http::{
 use crate::{
     auth::{self, LoginLimiter, RateLimiter},
     avatar::Avatar,
+    brand,
     config::Config,
     db::{CreateUserError, Db, EmailError, UserRow},
     hub::{GridError, Hub, JoinInfo, Outbox},
@@ -147,6 +148,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/world", get(world))
         .route("/api/admin/desk-grid", put(admin_desk_grid))
         .route("/api/admin/audit", get(admin_audit))
+        .route("/api/admin/space-name", put(admin_space_name))
         .route("/ws", get(ws_handler));
     let statics = if index.exists() {
         Router::new().fallback_service(ServeDir::new(&static_dir).fallback(ServeFile::new(index)))
@@ -220,6 +222,7 @@ async fn public_config(State(state): State<AppState>) -> Json<serde_json::Value>
     Json(json!({
         "registration_open": state.config.invite_code.is_some(),
         "email_dev_mode": state.mailer.dev_mode(),
+        "space_name": state.presence().hub.space_name(),
     }))
 }
 
@@ -329,23 +332,23 @@ fn prepare_code(
         .map_err(|e| e.to_string())?;
     let (subject, intro) = match purpose {
         PURPOSE_VERIFY => (
-            "Kode verifikasi akun Gather Rust",
+            "Kode verifikasi akun HuddleSpace",
             format!(
-                "Halo {}, masukkan kode ini untuk mengaktifkan akun Gather Rust kamu (username: {}).",
+                "Halo {}, masukkan kode ini untuk mengaktifkan akun HuddleSpace kamu (username: {}).",
                 user.display_name, user.username
             ),
         ),
         PURPOSE_RESET => (
-            "Kode reset password Gather Rust",
+            "Kode reset password HuddleSpace",
             format!(
-                "Halo {}, ada permintaan reset password untuk akun Gather Rust kamu (username: {}).",
+                "Halo {}, ada permintaan reset password untuk akun HuddleSpace kamu (username: {}).",
                 user.display_name, user.username
             ),
         ),
         _ => (
-            "Kode verifikasi email Gather Rust",
+            "Kode verifikasi email HuddleSpace",
             format!(
-                "Halo {}, masukkan kode ini untuk menautkan email ini ke akun Gather Rust kamu (username: {}).",
+                "Halo {}, masukkan kode ini untuk menautkan email ini ke akun HuddleSpace kamu (username: {}).",
                 user.display_name, user.username
             ),
         ),
@@ -1233,6 +1236,44 @@ struct GridReq {
     cols: u32,
     #[serde(default)]
     force: bool,
+}
+
+#[derive(Deserialize)]
+struct SpaceNameReq {
+    name: String,
+}
+
+/// Admin mengganti nama ruang. Tersimpan di DB, tercatat di audit, dan
+/// disiarkan lewat WebSocket ke semua yang sedang online (tanpa restart).
+async fn admin_space_name(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<SpaceNameReq>,
+) -> Response {
+    let Some((u, _)) = current_user(&state, &headers) else {
+        return api_error(StatusCode::UNAUTHORIZED, "belum masuk");
+    };
+    if !u.is_admin {
+        return api_error(StatusCode::FORBIDDEN, "khusus admin");
+    }
+    let name = match brand::validate_space_name(&req.name) {
+        Ok(n) => n,
+        Err(e) => return api_error(StatusCode::BAD_REQUEST, &e),
+    };
+    let mut p = state.presence();
+    match p.hub.set_space_name(u.id, &name) {
+        Ok(out) => {
+            p.dispatch(out);
+            Json(json!({ "space_name": name })).into_response()
+        }
+        Err(e) => {
+            tracing::error!("ubah nama ruang gagal: {e}");
+            api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "gagal menyimpan nama ruang",
+            )
+        }
+    }
 }
 
 async fn admin_desk_grid(

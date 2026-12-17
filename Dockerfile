@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Gather Rust — image satu container: server Rust menyajikan frontend + WebSocket
+# HuddleSpace — image satu container: server Rust menyajikan frontend + WebSocket
 # + HTTPS lokal. Build: docker compose build   Jalan: docker compose up -d
 
 # ---- 1. Frontend (Vite) ----

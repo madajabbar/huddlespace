@@ -1,8 +1,9 @@
-//! Gather Rust — kantor virtual 3D. Lihat README.md di akar repo.
+//! HuddleSpace — kantor virtual 3D. Lihat README.md di akar repo.
 
 pub mod app;
 pub mod auth;
 pub mod avatar;
+pub mod brand;
 pub mod config;
 pub mod db;
 pub mod hub;

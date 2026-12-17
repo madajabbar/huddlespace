@@ -1,5 +1,6 @@
 // HUD: badge space, kartu aksi kontekstual (claim/ketuk), toast, overlay.
 import { h, KIND_LABEL } from '../util.js';
+import { onSpaceName } from '../brand.js';
 
 export class Hud {
   constructor(stage, { onAction }) {
@@ -8,9 +9,11 @@ export class Hud {
     this.badgeKind = h('span', { class: 'kind-pill' }, '');
     this.badgeConn = h('div', { class: 'conn' }, '');
     const badge = h('div', { class: 'space-badge glass' },
-      h('div', { class: 'label' }, 'Kamu sedang di'),
+      h('div', { class: 'label' }, this.brandEl = h('span', { class: 'brand-name' }), ' · kamu sedang di'),
       h('div', { class: 'name' }, this.badgeName, this.badgeKind),
       this.badgeConn);
+    // Header: nama ruang (HuddleSpace atau nama custom dari admin), berubah langsung.
+    onSpaceName((n) => { this.brandEl.textContent = n; });
     this.action = h('div', { class: 'action-card glass hidden' });
     this.el = h('div', { class: 'hud hud-tl' }, badge, this.action);
     this.toasts = h('div', { class: 'toasts' });

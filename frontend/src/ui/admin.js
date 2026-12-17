@@ -1,5 +1,5 @@
-// Pengaturan admin: jumlah meja (baris × kolom), lepas claim, buka paksa
-// ruangan terkunci, dan log audit terbaru.
+// Pengaturan admin: nama ruang, jumlah meja (baris × kolom), lepas claim, buka
+// paksa ruangan terkunci, dan log audit terbaru.
 import { h } from '../util.js';
 import { api } from '../api.js';
 
@@ -13,9 +13,38 @@ const ACTION_LABEL = {
   set_desk_grid: '🗺️ Ubah jumlah meja',
   claim_desk: '💺 Claim meja',
   release_desk: '↩️ Lepas claim',
+  set_space_name: '🏷️ Ganti nama ruang',
 };
 
-export function openAdmin({ world, claims, locks = [], onRelease, onUnlock, toast }) {
+/** Batas sama dengan server (backend/src/brand.rs). */
+export const SPACE_NAME_MAX = 40;
+
+/** Validasi di klien (server tetap memvalidasi ulang). Mengembalikan pesan galat atau ''. */
+export function spaceNameError(raw) {
+  const n = String(raw || '').trim();
+  if (!n) return 'Nama ruang tidak boleh kosong.';
+  if ([...n].length > SPACE_NAME_MAX) return `Nama ruang maksimal ${SPACE_NAME_MAX} karakter.`;
+  return '';
+}
+
+export function openAdmin({ world, claims, locks = [], onRelease, onUnlock, toast, spaceName = 'HuddleSpace' }) {
+  // ---- Nama ruang ----
+  const nameInput = h('input', { type: 'text', value: spaceName, maxlength: String(SPACE_NAME_MAX), autocomplete: 'off', 'aria-label': 'Nama ruang' });
+  const nameMsg = h('div');
+  const saveName = async () => {
+    nameMsg.textContent = '';
+    const bad = spaceNameError(nameInput.value);
+    if (bad) { nameMsg.append(h('div', { class: 'form-error' }, bad)); return; }
+    try {
+      const r = await api('PUT', '/api/admin/space-name', { name: nameInput.value.trim() });
+      nameInput.value = r.space_name;
+      toast(`Nama ruang disimpan: ${r.space_name}`);
+    } catch (e) {
+      nameMsg.append(h('div', { class: 'form-error' }, e.message));
+    }
+  };
+  nameInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); saveName(); } });
+
   const g = world.grid;
   const deskName = (id) => (world.zones.find((z) => z.id === id) || {}).name || id;
   const opts = (max, cur) => Array.from({ length: max }, (_, i) => h('option', { value: i + 1, selected: i + 1 === cur }, i + 1));
@@ -60,6 +89,13 @@ export function openAdmin({ world, claims, locks = [], onRelease, onUnlock, toas
     : [h('tr', {}, h('td', { colspan: '4', class: 'note' }, 'Belum ada meja yang di-claim.'))];
   const modal = h('div', { class: 'modal' },
     h('h2', {}, '🛠️ Pengaturan admin'),
+    h('h3', { style: { margin: '8px 0 4px', fontSize: '15px' } }, 'Nama ruang'),
+    h('div', { class: 'admin-grid admin-name' },
+      h('label', { class: 'field' }, h('span', {}, `Tampil di judul tab, layar masuk, header, sambutan, toa, dan nama file rekaman (maks ${SPACE_NAME_MAX} karakter)`), nameInput),
+      h('button', { class: 'btn', onclick: () => saveName() }, 'Simpan nama')),
+    nameMsg,
+    h('div', { class: 'note' }, 'Bawaan: HuddleSpace. Berlaku langsung untuk semua yang sedang online dan tercatat di log audit.'),
+    h('h3', { style: { margin: '20px 0 4px', fontSize: '15px' } }, 'Denah meja'),
     h('p', { class: 'sub' }, 'Atur jumlah meja Open Space tanpa mengubah kode. Meja baru langsung bisa di-claim.'),
     h('div', { class: 'admin-grid' },
       h('label', { class: 'field' }, h('span', {}, 'Baris meja'), rows),

@@ -26,7 +26,7 @@ impl Mailer {
     pub fn new(api_key: Option<String>, from: Option<String>) -> Mailer {
         Mailer {
             api_key,
-            from: from.unwrap_or_else(|| "Gather Rust <onboarding@resend.dev>".into()),
+            from: from.unwrap_or_else(|| "HuddleSpace <onboarding@resend.dev>".into()),
             dev_outbox: Mutex::new(Vec::new()),
         }
     }
@@ -59,12 +59,12 @@ impl Mailer {
         };
         let text = format!(
             "{intro}\n\nKode: {code}\n\nKode berlaku 10 menit dan hanya bisa dipakai sekali. \
-             Jika kamu tidak meminta kode ini, abaikan email ini.\n\n— Gather Rust"
+             Jika kamu tidak meminta kode ini, abaikan email ini.\n\n— HuddleSpace"
         );
         let html = format!(
             "<p>{}</p><p style=\"font-size:28px;letter-spacing:6px;font-weight:bold\">{code}</p>\
              <p>Kode berlaku 10 menit dan hanya bisa dipakai sekali. Jika kamu tidak meminta kode ini, abaikan email ini.</p>\
-             <p>— Gather Rust</p>",
+             <p>— HuddleSpace</p>",
             html_escape(intro)
         );
         let body = json!({ "from": self.from, "to": [to], "subject": subject, "text": text, "html": html });

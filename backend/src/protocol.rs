@@ -259,6 +259,8 @@ pub enum ServerMsg {
         vehicles: Vec<VehicleView>,
         boxing: Vec<FighterView>,
         toa: Option<ToaView>,
+        /// Nama ruang (bawaan HuddleSpace, bisa diubah admin).
+        space_name: String,
     },
     Join {
         player: PlayerView,
@@ -316,6 +318,10 @@ pub enum ServerMsg {
         name: String,
         zone: String,
         zone_name: String,
+    },
+    /// Admin mengganti nama ruang: berlaku langsung untuk yang sedang online.
+    SpaceName {
+        name: String,
     },
     /// Layout berubah (mis. admin mengubah jumlah meja).
     Layout {
