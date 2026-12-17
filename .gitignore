@@ -1,0 +1,11 @@
+# Runtime & build
+/data/
+/backend/target/
+/frontend/node_modules/
+/frontend/dist/
+# Konfigurasi lokal & sertifikat (jangan di-commit)
+.env
+*.pem
+*.key
+*.crt
+/certs/

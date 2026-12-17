@@ -1,0 +1,110 @@
+// Panel kustom karakter dengan pratinjau 3D langsung.
+import * as THREE from 'three';
+import { h } from '../util.js';
+import { Avatar, HAIR_STYLES, SKIN_TONES, HAIR_COLORS, CLOTH_COLORS, randomAvatar } from '../scene/avatar.js';
+
+export function openAvatarEditor(current, { onSave, onClose }) {
+  let draft = { ...current };
+  const canvas = h('canvas');
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  const scene = new THREE.Scene();
+  scene.add(new THREE.HemisphereLight('#fff1dc', '#3a2a40', 1.6));
+  const key = new THREE.DirectionalLight('#ffd9a8', 1.6);
+  key.position.set(2, 4, 3);
+  scene.add(key);
+  const rim = new THREE.DirectionalLight('#ff7eb6', 0.8);
+  rim.position.set(-3, 2, -2);
+  scene.add(rim);
+  const cam = new THREE.PerspectiveCamera(32, 3 / 4, 0.1, 50);
+  cam.position.set(0, 1.35, 4.2);
+  cam.lookAt(0, 1.0, 0);
+  let av = new Avatar({ avatar: draft, name: '', status: 'available' });
+  av.label.visible = false;
+  av.root.rotation.y = Math.PI; // hadap kamera
+  scene.add(av.root);
+
+  const rebuild = () => {
+    av.setAppearance(draft);
+    refresh();
+  };
+
+  const groups = h('div');
+  const refresh = () => {
+    groups.innerHTML = '';
+    const sw = (title, field, colors) => h('div', { class: 'opt-group' }, h('h4', {}, title),
+      h('div', { class: 'swatches' }, ...colors.map((c) => h('button', {
+        class: `swatch ${draft[field] === c ? 'active' : ''}`, style: { background: c }, title: c,
+        onclick: () => { draft[field] = c; rebuild(); },
+      }))));
+    groups.append(
+      sw('Warna kulit', 'skin', SKIN_TONES),
+      h('div', { class: 'opt-group' }, h('h4', {}, 'Gaya rambut'),
+        h('div', { class: 'chips' }, ...HAIR_STYLES.map(([id, label]) => h('button', {
+          class: `chip ${draft.hair_style === id ? 'active' : ''}`, onclick: () => { draft.hair_style = id; rebuild(); },
+        }, label)))),
+      sw('Warna rambut', 'hair_color', HAIR_COLORS),
+      sw('Warna baju', 'shirt', CLOTH_COLORS),
+      sw('Warna celana', 'pants', CLOTH_COLORS),
+      h('div', { class: 'opt-group' }, h('h4', {}, 'Aksesori'),
+        h('div', { class: 'chips' }, ...[['glasses', '👓 Kacamata'], ['hat', '🎩 Topi'], ['headphones', '🎧 Headphone']].map(([f, label]) => h('button', {
+          class: `chip ${draft[f] ? 'active' : ''}`, onclick: () => { draft[f] = !draft[f]; rebuild(); },
+        }, label)))),
+    );
+  };
+  refresh();
+
+  const err = h('div', { class: 'form-error' });
+  const saveBtn = h('button', { class: 'btn' }, 'Simpan');
+  const close = () => {
+    cancelAnimationFrame(raf);
+    av.dispose();
+    renderer.dispose();
+    wrap.remove();
+    onClose && onClose();
+  };
+  saveBtn.addEventListener('click', async () => {
+    saveBtn.disabled = true;
+    err.textContent = '';
+    try {
+      await onSave(draft);
+      close();
+    } catch (e) {
+      err.textContent = e.message;
+      saveBtn.disabled = false;
+    }
+  });
+  const preview = h('div', { class: 'preview' }, canvas);
+  const modal = h('div', { class: 'modal' },
+    h('h2', {}, 'Kustom karakter'),
+    h('p', { class: 'sub' }, 'Pilihanmu tersimpan di akun dan langsung terlihat oleh semua orang.'),
+    h('div', { class: 'editor' }, preview, groups),
+    err,
+    h('div', { class: 'modal-foot' },
+      h('button', { class: 'btn ghost', onclick: () => { draft = randomAvatar(); rebuild(); } }, '🎲 Acak'),
+      h('button', { class: 'btn ghost', onclick: close }, 'Batal'),
+      saveBtn));
+  const wrap = h('div', { class: 'modal-wrap', onclick: (e) => { if (e.target === wrap) close(); } }, modal);
+  document.body.append(wrap);
+  const onKey = (e) => { if (e.code === 'Escape') { close(); window.removeEventListener('keydown', onKey); } };
+  window.addEventListener('keydown', onKey);
+
+  let raf = 0;
+  let last = performance.now();
+  const loop = (t) => {
+    const dt = Math.min(0.05, (t - last) / 1000);
+    last = t;
+    const w = preview.clientWidth, hgt = preview.clientHeight;
+    if (canvas.width !== Math.floor(w * renderer.getPixelRatio())) {
+      renderer.setSize(w, hgt, false);
+      cam.aspect = w / hgt;
+      cam.updateProjectionMatrix();
+    }
+    av.root.rotation.y = Math.PI + Math.sin(t / 1400) * 0.6;
+    av.update(dt, t / 1000, 0);
+    renderer.render(scene, cam);
+    raf = requestAnimationFrame(loop);
+  };
+  raf = requestAnimationFrame(loop);
+}

@@ -1,0 +1,106 @@
+# Brief Claude Code — Gather Rust
+
+Kamu membangun **Gather Rust**: aplikasi ruang virtual 3D semacam Gather untuk teman-teman kantor Mada. Backend **Rust**, frontend web 3D. Aplikasi ini akan di-deploy di **laptop kantor Mada (Windows)** dan diakses teman-temannya lewat browser di jaringan lokal.
+
+Folder proyek: `D:\Code\Vibes Coding\Gather-Rust` (folder ini). Semua pekerjaan hanya di folder ini. Jangan menyentuh proyek lain.
+
+Desain sudah disetujui Mada lewat mockup interaktif "Mockup Gather Rust": kantor virtual 3D city-pop hangat (Open Space dengan meja-meja, Ruang Meeting kaca, Pantry, Bilik Fokus, sudut game), avatar chibi yang berjalan, panel kanan berisi chat/daftar orang yang bisa diciutkan, toolbar Mic/Kamera/Share/Record/Wave/Emote. Ikuti arah visual itu: hangat, kayu-kuningan, neon lembut, jendela kota malam. Bukan dark sci-fi HUD, bukan Apple-clean yang membosankan.
+
+## Stack terkunci
+
+- Backend: Rust + Axum + Tokio. WebSocket untuk presence, gerak, chat, signaling WebRTC, dan state game.
+- Database: SQLite lokal (file di folder `data/`), migrasi otomatis saat start.
+- Frontend: Vite + JavaScript + Three.js. Build frontend disajikan oleh backend Rust (satu proses, satu port) supaya deploy di laptop kantor sederhana: jalankan satu exe, teman-teman membuka alamatnya di browser.
+- Auth: akun lokal sederhana (username + password, hash argon2), registrasi dikunci kode undangan dari konfigurasi, sesi cookie httpOnly. Pengguna pertama yang terdaftar menjadi admin.
+- Konfigurasi lewat file `.env` / variabel lingkungan dengan `.env.example` yang aman: port, host bind, kode undangan, STUN/TURN opsional, path sertifikat TLS. Tidak ada secret asli di repo.
+
+## Deploy di laptop kantor (penting)
+
+- Server bind ke `0.0.0.0` pada port yang bisa dikonfigurasi (default 8788), supaya teman-teman di LAN yang sama bisa membuka `https://<IP-laptop-kantor>:8788`.
+- **Share screen, kamera, dan mikrofon di browser hanya bekerja di secure context (HTTPS atau localhost).** Karena itu server harus mendukung TLS: sediakan mode HTTPS dengan sertifikat lokal. Buat skrip/dokumentasi untuk membuat sertifikat self-signed untuk IP/hostname laptop kantor (mis. dengan mkcert atau rcgen) dan cara teman-teman mempercayainya sekali di laptop masing-masing. Mode HTTP tetap boleh untuk pengembangan lokal, dengan peringatan jelas bahwa mic/kamera/share tidak akan jalan di HTTP dari komputer lain.
+- README harus berisi langkah deploy persis untuk laptop kantor Windows: build, membuat sertifikat, membuka firewall port, menjalankan server, alamat yang dibagikan ke teman, dan cara mengganti kode undangan.
+- Sediakan `start.bat` (atau sejenisnya) untuk menjalankan server sekali klik di Windows.
+
+## Model space (inti produk, jangan disederhanakan)
+
+Audio, video, share screen, dan chat **tidak pernah** menyambung ke semua orang sekaligus. Koneksi selalu dibatasi space:
+
+1. **Personal space** — tiap meja di Open Space adalah zona privat (karpet bergaris putus-putus berlabel PERSONAL SPACE). Hanya orang yang berada di meja yang sama yang saling terhubung. Duduk/berdiri di mejamu sendiri tidak menghubungkanmu ke siapa pun sampai ada yang masuk ke space mejamu.
+2. **Ruangan bersama** — buat yang banyak supaya enak dipakai bareng-bareng, minimal: Ruang Meeting Besar (kaca), Ruang Meeting Kecil, dua Bilik Fokus, Pantry, Lounge/sofa santai, Sudut Game, Area Presentasi (panggung kecil untuk share screen ke penghuni areanya), dan Ruang Santai. Hanya penghuni ruangan/area itu yang saling mendengar/melihat; orang di luar tidak mendengar obrolan di dalam, dan sebaliknya. Tiap ruangan bersama bisa dikunci seperti aturan kunci ruangan di bawah (kecuali area terbuka seperti Lounge/Area Presentasi bila memang dirancang tanpa pintu — tandai jelas di UI mana yang bisa dikunci).
+3. **Area terbuka** — di luar zona di atas, hanya orang yang berdekatan (radius proximity) yang terhubung; tile video muncul saat berdekatan dan hilang saat menjauh.
+
+Server yang menentukan siapa terhubung dengan siapa (berdasarkan posisi + zona), bukan hanya klien. Saat seseorang berpindah space, koneksi WebRTC dan cakupan chat menyesuaikan otomatis. UI menunjukkan dengan jelas: kamu sedang di space apa, dan siapa saja yang sedang terhubung denganmu (daftar Orang memberi label terhubung/tidak terhubung).
+
+### Kunci ruangan
+
+- Penghuni ruangan bisa **mengunci pintu dari dalam** (tombol Kunci dan shortcut **L**). Saat terkunci: orang di luar tidak bisa masuk (avatar terhalang di pintu), ada badge kunci di pintu dan di minimap, dan orang di luar bisa **mengetuk** — penghuni di dalam menerima notifikasi ketukan dan bisa membuka kunci.
+- Yang mengunci atau penghuni mana pun di dalam bisa membuka kunci. Admin bisa membuka paksa bila perlu (catat di log).
+- Status kunci adalah state server, tersinkron ke semua klien.
+
+### Claim meja (personal space milik pengguna)
+
+- Tiap meja personal space bisa **di-claim** oleh satu pengguna sebagai mejanya sendiri: berjalan ke meja yang belum ada pemiliknya lalu menekan tombol Claim (atau shortcut **C**) menjadikannya milikmu. Satu pengguna hanya boleh memegang satu meja; claim meja lain otomatis melepas meja lama.
+- Meja yang sudah di-claim menampilkan **papan nama pemiliknya** dan indikator visual berbeda dari meja kosong; di minimap/daftar Orang terlihat meja siapa saja yang sudah terisi pemilik. Claim tersimpan di database dan bertahan setelah server restart.
+- Pemilik bisa **melepas claim** (release) kapan pun; admin bisa melepas claim siapa pun (mis. teman yang sudah tidak memakai mejanya), tercatat di log.
+- Pemilik mengatur mejanya sendiri: status **terbuka** (siapa pun boleh masuk space mejanya dan terhubung) atau **tertutup/jangan ganggu** (orang lain terhalang masuk space-nya dan hanya bisa mengetuk, seperti pintu terkunci; pemilik menerima notifikasi ketukan).
+- Tamu yang masuk ke space meja orang lain hanya terhubung dengan penghuni meja itu, sesuai model personal space di atas. Pemilik yang sedang offline: mejanya tetap berlabel namanya, dan status terbukanya mengikuti pengaturan terakhirnya.
+- Jumlah meja **bisa dikustomisasi untuk diperbanyak** tanpa mengubah kode: layout (posisi meja, ruangan, zona) adalah data konfigurasi, dan admin bisa menambah/mengurangi meja lewat pengaturan admin sederhana (mis. menentukan jumlah baris/kolom meja di Open Space, atau menambah meja pada slot kosong yang tersedia). Meja baru langsung bisa di-claim; mengurangi meja tidak boleh menghapus claim yang sedang aktif tanpa konfirmasi admin. Default awal mis. 12 meja, dan denah harus tetap nyaman dilewati saat meja diperbanyak.
+
+## Kontrol gerak (sudah divalidasi Mada, ikuti persis)
+
+- **WASD dan tombol panah sama-sama aktif** untuk berjalan (baca `e.code`, supaya CapsLock/Shift tidak mengacaukan). Arah selalu relatif layar: W/panah-atas = ke atas layar, D/panah-kanan = ke kanan layar, **termasuk setelah kamera diputar**.
+- Klik/tap lantai untuk berjalan ke titik tujuan (penanda tujuan terlihat).
+- Joystick tampil di desktop dan mobile.
+- Drag untuk memutar kamera, scroll untuk zoom, **Shift untuk lari**.
+- Gerakan halus dengan interpolasi; posisi avatar lain diinterpolasi di klien, update posisi di-throttle wajar (mis. 10–15 kali/detik) lewat WebSocket.
+- Fokus keyboard otomatis kembali ke scene setelah memakai chat/tombol toolbar, supaya tombol gerak langsung bekerja. Shortcut tidak terpicu saat mengetik di chat.
+- Indikator tombol gerak menyala saat ditekan (membantu pengguna baru).
+- **Tabrakan wajib solid:** avatar tidak bisa menembus meja, dinding kaca (termasuk kaca Ruang Meeting — hanya bisa lewat pintunya), dinding biasa, dan furnitur besar (sofa, counter pantry, panggung). AABB cukup, dengan gerakan meluncur menyusuri dinding (sliding) supaya tidak terasa nyangkut. Klik-untuk-jalan juga harus menghormati tabrakan (berhenti di sisi penghalang terdekat, bukan menembus). Server ikut memvalidasi posisi terhadap penghalang yang sama supaya klien yang dimodifikasi tidak bisa menembus kaca/meja.
+
+## Fitur wajib versi pertama
+
+Semua ini masuk versi pertama, bukan menyusul:
+
+1. **Presence & gerak real-time** — avatar semua orang terlihat berjalan, nama + status di atas kepala, minimap dengan posisi dan badge kunci ruangan.
+2. **Custom karakter** — panel Avatar: warna kulit, gaya & warna rambut, warna baju/celana, aksesori (kacamata, topi, headphone), tombol Acak, pratinjau langsung. Pilihan tersimpan per akun di database dan tersinkron ke semua orang.
+3. **Chat teks** tercakup space (personal space / ruangan / proximity), dengan header yang menunjukkan cakupan saat ini.
+4. **Suara & video WebRTC** tercakup space seperti di atas. Signaling lewat WebSocket server; topologi mesh per grup space (cukup untuk grup kantor kecil), dengan konfigurasi STUN dan TURN opsional. Rancang kode signaling supaya kelak bisa diganti SFU tanpa mengubah model space. Tombol Mic/Kamera dengan status mute yang terlihat orang lain.
+5. **Share screen** — satu presenter per space; layar yang dibagikan tampil sebagai panggung (stage) besar untuk penghuni space itu, dengan tombol berhenti berbagi. Berbagi hanya terlihat oleh space presenter.
+6. **Record** — host/presenter bisa merekam (layar yang dibagikan + suara) dari browsernya (MediaRecorder), hasil unduhan video (WebM). Indikator **REC** terlihat oleh semua penghuni space selama perekaman, dan perekaman hanya bisa dimulai di dalam space yang sama. Catat di README batasan perekaman sisi klien ini.
+7. **Wave** — tombol Wave dan shortcut **G**, animasi tangan melambai yang terlihat orang lain.
+8. **Joget** — tekan **Z**, avatar berjoget (badan bergoyang, tangan bergerak, not musik melayang); berhenti saat berjalan atau Z ditekan lagi.
+9. **Emote & status** — menu Emote: reaksi emoji melayang di atas avatar, status tersedia/sibuk/jangan ganggu.
+10. **Panel kanan bisa di-minimize** — diciutkan menjadi strip/tab kecil di tepi kanan, area 3D melebar; berlaku desktop dan mobile.
+11. **Game** (dua jenis, hidup di sudut game; yang bisa ikut main hanya yang berada di space yang sama):
+    - **Game party cepat** untuk rame-rame, ronde pendek — mis. tebak kata/gambar atau duel reaksi. Pilih satu yang paling kokoh dibangun, state game di server lewat WebSocket.
+    - **Game papan santai** untuk 2–4 orang — mis. ular tangga atau ludo, giliran jelas, state di server.
+    - Lobby sederhana: masuk sudut game → buat/gabung sesi → main → keluar kembali ke ruang. Game tidak boleh mengganggu gerak/voice orang lain di luar sesinya.
+
+## Arsitektur & kualitas
+
+- Struktur repo rapi: `backend/` (Rust), `frontend/` (Vite+Three.js), `data/` (runtime, gitignored), README, `.env.example`, `start.bat`.
+- Definisi zona/ruangan/meja adalah data (satu sumber kebenaran yang dipakai server untuk logika space dan klien untuk render), bukan angka ajaib tersebar.
+- Server memvalidasi pesan WebSocket (posisi masuk akal, transisi space, kunci pintu, giliran game); jangan percaya klien sepenuhnya.
+- Tes otomatis: `cargo test` mencakup logika space (siapa terhubung dengan siapa di tiap model), kunci ruangan, dan aturan game. Frontend build harus lolos (`npm run build`).
+- Inisialisasi git lokal dan commit per tahap yang masuk akal. Jangan push ke mana pun tanpa perintah Mada.
+- Bahasa UI: Bahasa Indonesia.
+
+## Larangan & batasan
+
+- **LARANGAN HAPUS DATA PRODUKSI:** never dispatch or perform deletion of production/user data — no bulk DELETE, no TRUNCATE, no "cleanup" of tables. Test rows may be removed ONLY by the exact IDs created in that same session, reported first, and only with Mada's approval. Migrasi database harus aditif dan aman untuk data lama; ambil backup file SQLite sebelum migrasi yang mengubah skema.
+- Hanya bekerja di folder proyek ini. Jangan mengubah proyek lain (termasuk Markas Baru), jangan mengubah konfigurasi sistem di luar yang diminta README.
+- Jangan menaruh secret, token, atau password asli di kode/repo. Kode undangan dan sertifikat adalah konfigurasi lokal.
+- Jangan memakai browser automation untuk verifikasi. Verifikasi lewat `cargo test`, build frontend, cek HTTP/WebSocket dari terminal, dan checklist manual di laporan untuk Mada/Moona.
+
+## Tahapan kerja & laporan
+
+Kerjakan berurutan, tiap tahap selesai dan terverifikasi sebelum lanjut:
+
+1. **Tahap 1 — Fondasi ruang:** auth + kode undangan, scene 3D kantor, gerak (semua kontrol di atas), presence, model space + claim meja + chat tercakup, custom karakter, wave/joget/emote/status, panel minimize, minimap.
+2. **Tahap 2 — Suara, video, share, record, kunci:** WebRTC tercakup space, share screen per space, record dengan indikator REC, kunci ruangan + ketuk pintu.
+3. **Tahap 3 — Game:** game party + game papan di sudut game.
+4. **Tahap 4 — Deploy laptop kantor:** TLS lokal + dokumentasi sertifikat, `start.bat`, README deploy lengkap, build rilis satu exe.
+
+Di akhir tiap tahap, tulis/update `LAPORAN.md` di folder proyek: apa yang selesai, cara menjalankannya, hasil tes (perintah + ringkasan hasil), keputusan yang kamu ambil sendiri, dan checklist manual untuk Mada (termasuk hal yang hanya bisa diverifikasi dengan dua browser/orang, mis. suara, share screen, dan record). Jujur soal yang belum terverifikasi — jangan mengklaim beres untuk yang belum kamu buktikan.
+
+Kalau ada keputusan kecil yang tidak ditentukan brief ini, ambil pilihan paling masuk akal untuk grup kantor kecil dan catat di laporan; jangan berhenti menunggu. Keputusan besar yang mengubah model space, stack, atau cakupan fitur: berhenti dan tanyakan ke Mada.
