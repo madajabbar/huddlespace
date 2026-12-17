@@ -1,6 +1,6 @@
-# Gather Rust — Brief Video Promosi + Tutorial (untuk Claude Code)
+# HuddleSpace — Brief Video Promosi + Tutorial (untuk Claude Code)
 
-Tujuan: dua video dari aplikasi Gather Rust yang sudah jadi (commit 964bf57), untuk dibagikan ke teman kantor Mada.
+Tujuan: dua video dari aplikasi HuddleSpace yang sudah jadi (commit 964bf57), untuk dibagikan ke teman kantor Mada.
 
 1. **Video promosi** 60-90 detik: jualan rasa — kantor virtual 3D, jalan-jalan, ngobrol di meja sendiri, meeting kaca, share screen, record, main game, boxing, toa. Tanpa penjelasan teknis.
 2. **Video tutorial** 3-5 menit: cara masuk dan pakai — buka alamat, lewati peringatan sertifikat, daftar + OTP, gerak WASD/klik, claim meja, masuk ruangan + kunci, mic/kamera/share/record, emote, game. Bahasa Indonesia, langkah demi langkah.
@@ -33,7 +33,7 @@ Pembuka logo/judul → avatar jalan di open space (WASD + kamera) → duduk di m
 
 ## Keluaran
 
-- Folder `video/` di proyek: `NASKAH.md`, `promo-gather-rust.mp4`, `tutorial-gather-rust.mp4`, thumbnail PNG tiap video.
+- Folder `video/` di proyek: `NASKAH.md`, `promo-huddlespace.mp4`, `tutorial-huddlespace.mp4`, thumbnail PNG tiap video.
 - Update LAPORAN.md bagian video: cara produksi, alat, sumber musik, durasi/resolusi akhir, yang belum terverifikasi jujur (mis. suara dua arah tidak terekam).
 - Commit lokal, jangan push. Jangan mengubah kode aplikasi kecuali menemukan bug yang menghalangi perekaman — catat bug-nya, jangan perbaiki diam-diam di luar brief perbaikan.
 - Akun yang dipakai merekam: akun uji sendiri, jangan menampilkan email/password/kode undangan asli di video. Kode undangan di tutorial disamarkan.
