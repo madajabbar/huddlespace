@@ -306,7 +306,20 @@ impl Hub {
 
     pub(super) fn handle_stand(&mut self, id: PlayerId) -> Outbox {
         let Some(sid) = self.players[&id].seat.clone() else {
-            return vec![];
+            // Sudah berdiri menurut server: tetap jawab (hanya ke pengirim)
+            // supaya klien yang mengira masih duduk tidak menunggu selamanya
+            // dengan semua input gerak terkunci.
+            let p = &self.players[&id];
+            return vec![(
+                id,
+                ServerMsg::Seat {
+                    id,
+                    seat: None,
+                    x: p.x,
+                    z: p.z,
+                    ry: p.ry,
+                },
+            )];
         };
         let (px, pz, pry) = {
             let p = &self.players[&id];
@@ -750,6 +763,28 @@ mod tests {
         assert!(t.step(1, 0.0, -0.3, 200));
         // Kursi kosong lagi → orang lain boleh duduk.
         assert!(!has_error(&t.send(2, ClientMsg::Sit { seat }), 2));
+    }
+
+    /// Regresi bug "avatar macet sampai reload" (testing Iofi, 17 Des 2026):
+    /// klien yang mengira masih duduk mengirim `Stand`; server yang menganggap
+    /// pemain sudah berdiri dulu tidak menjawab apa pun, sehingga klien
+    /// menunggu selamanya dengan semua input gerak diabaikan. Sekarang server
+    /// selalu menjawab dengan state sebenarnya, hanya ke pengirim.
+    #[test]
+    fn stand_when_already_standing_still_answers_sender_only() {
+        let mut t = setup(2);
+        t.walk(1, TO_SOFA);
+        let (x, z) = t.h.position(1).unwrap();
+        let out = t.send(1, ClientMsg::Stand);
+        assert_eq!(out.len(), 1, "hanya satu balasan: {out:?}");
+        assert!(matches!(
+            &out[0],
+            (1, ServerMsg::Seat { id: 1, seat: None, x: sx, z: sz, .. })
+                if (*sx - x).abs() < 1e-9 && (*sz - z).abs() < 1e-9
+        ));
+        // Posisi tidak berubah dan tetap bisa berjalan.
+        assert_eq!(t.h.position(1), Some((x, z)));
+        assert!(t.step(1, 0.0, -0.3, 200));
     }
 
     #[test]

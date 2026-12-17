@@ -294,10 +294,23 @@ export class Office {
     let x = r.x + r.w / 2, zz = r.z + r.d - 0.7;
     if (door && door.side === 'W') { x = r.x + 0.8; zz = r.z + r.d / 2; lbl.rotation.z = Math.PI / 2; }
     if (door && door.side === 'S') x = door.rect.x + door.rect.w / 2;
-    lbl.position.set(x, 0.012, zz);
-    const maxW = (door && door.side === 'W' ? r.d : r.w) - 0.4;
+    // Label dipusatkan di pintu (tidak selalu di tengah ruangan): lebar maksimum
+    // dihitung dari ruang di kedua sisinya supaya tidak menembus dinding samping.
+    const maxW = door && door.side === 'W'
+      ? r.d - 0.4
+      : 2 * Math.min(x - r.x, r.x + r.w - x) - 0.4;
     const s = Math.min(1, maxW / lbl.geometry.parameters.width);
     lbl.scale.setScalar(s);
+    if (door && door.side === 'S' && r.d >= 5) {
+      // Dinding 2,4 m menutupi lantai ±1,7 m di belakangnya dari sudut kamera
+      // bawaan, jadi label 0,7 m dari dinding terpotong dinding (mis. "RUANG
+      // SANTAI"). Geser lebih ke dalam bila tempatnya tidak tertutup furnitur.
+      const deep = r.z + r.d - 2.0;
+      const hw = (lbl.geometry.parameters.width * s) / 2 + 0.1, hd = (lbl.geometry.parameters.height * s) / 2 + 0.1;
+      const covered = world.furniture.some((f) => f.x < x + hw && f.x + f.w > x - hw && f.z < deep + hd && f.z + f.d > deep - hd);
+      if (!covered) zz = deep;
+    }
+    lbl.position.set(x, 0.012, zz);
     this.root.add(lbl);
     if (!z.lockable) {
       const sub = labelPlane('TERBUKA · TIDAK BISA DIKUNCI', 0.26, { font: '700 40px Segoe UI, system-ui, sans-serif', color: 'rgba(247,236,217,.4)' });
@@ -494,7 +507,8 @@ export class Office {
     const m = new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending });
     const hgt = dc.size || 0.6;
     const mesh = new THREE.Mesh(new THREE.PlaneGeometry(hgt * t.userData.aspect, hgt), m);
-    const y = dc.face === 'W' || dc.face === 'E' ? (dc.x > 1 && dc.x < 59 ? 1.9 : 2.4) : 2.4;
+    // `y` di world.json bila ada (neon di samping pintu, tidak menimpa papan nama pintu).
+    const y = typeof dc.y === 'number' ? dc.y : dc.face === 'W' || dc.face === 'E' ? (dc.x > 1 && dc.x < 59 ? 1.9 : 2.4) : 2.4;
     mesh.position.set(dc.x, y, dc.z);
     mesh.rotation.y = { S: 0, N: Math.PI, E: Math.PI / 2, W: -Math.PI / 2 }[dc.face] || 0;
     this.root.add(mesh);

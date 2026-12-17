@@ -2,7 +2,7 @@
 // Bisa diciutkan menjadi strip kecil di tepi kanan (desktop & mobile).
 import { h, STATUS_LABEL, KIND_LABEL, timeStr } from '../util.js';
 
-const SCOPE_ICON = { desk: '🪑', room: '🚪', open: '🌆' };
+const SCOPE_ICON = { desk: '💺', room: '🚪', open: '🌆' };
 
 export class Panel {
   constructor(app, { onSend, onToggle, focusScene, onGames }) {
@@ -133,7 +133,7 @@ export class Panel {
         h('span', { class: `dot ${p.status}` })),
       h('div', { class: 'info' },
         h('div', { class: 'nm' }, p.name, p.isAdmin ? ' ⭐' : '', p.media ? h('span', { class: 'media-ico', title: 'Mic · kamera · berbagi layar · rekam' }, ` ${p.media}`) : null),
-        h('div', { class: 'sub' }, `${STATUS_LABEL[p.status] || ''} · ${p.where}${p.desk ? ` · 🪑 ${p.desk}` : ''}`)),
+        h('div', { class: 'sub' }, `${STATUS_LABEL[p.status] || ''} · ${p.where}${p.desk ? ` · 💺 ${p.desk}` : ''}`)),
       p.isMe ? h('span', { class: 'pill me' }, 'kamu') : p.connected ? h('span', { class: 'pill on' }, 'terhubung') : h('span', { class: 'pill offc' }, 'tidak terhubung'));
     if (me.length) v.append(...me.map(row));
     v.append(h('div', { class: 'section-title' }, `Terhubung denganmu (${on.length})`));

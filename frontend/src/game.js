@@ -34,16 +34,41 @@ const MOUNT_RANGE = 1.5; // server: 1,6 m
 const SIT_RANGE = 1.2; // server: 1,3 m
 const PUNCH_MSG_GAP = 0.32; // detik; server punya cooldown 400 ms
 const TOA_COOLDOWN_UI = 60; // detik (sama dengan server)
+const TOA_MAX_SECS_UI = 30; // detik (sama dengan server)
 
 const photoUrl = (name) => (name ? `/api/photos/${encodeURIComponent(name)}` : null);
 const rectDist = (r, x, z) => Math.hypot(Math.max(r.x - x, 0, x - (r.x + r.w)), Math.max(r.z - z, 0, z - (r.z + r.d)));
 
-function mediaError(e) {
-  if (!e) return 'Gagal mengakses perangkat.';
-  if (e.name === 'NotAllowedError') return 'Izin ditolak browser. Izinkan mic/kamera untuk situs ini lalu coba lagi.';
-  if (e.name === 'NotFoundError') return 'Perangkat tidak ditemukan (mic/kamera tidak terpasang?).';
-  if (e.name === 'NotReadableError') return 'Perangkat sedang dipakai aplikasi lain.';
-  return e.message || String(e);
+const MEDIA_NAME = { mic: 'mikrofon', cam: 'kamera', share: 'berbagi layar' };
+// Bila izin belum dijawab setelah sekian lama, tombol kembali normal dan pengguna diberi tahu.
+const MEDIA_HINT_MS = 1500;
+const MEDIA_GIVE_UP_MS = 20000;
+
+/** Pesan galat media yang jelas (Bahasa Indonesia) untuk mic / kamera / berbagi layar. */
+export function mediaError(e, kind = 'mic') {
+  const name = MEDIA_NAME[kind] || 'perangkat';
+  const Name = name.charAt(0).toUpperCase() + name.slice(1);
+  if (!e) return `Gagal menyalakan ${name}.`;
+  const n = e.name || '';
+  if (kind === 'share') {
+    if (n === 'NotAllowedError' || n === 'PermissionDeniedError') {
+      return /system/i.test(e.message || '')
+        ? 'Izin berbagi layar ditolak sistem operasi. Izinkan browser merekam layar di pengaturan komputer, lalu coba lagi.'
+        : 'Berbagi layar dibatalkan.';
+    }
+    if (n === 'NotFoundError') return 'Tidak ada layar atau jendela yang bisa dibagikan.';
+    if (n === 'NotReadableError' || n === 'AbortError') return 'Layar tidak bisa ditangkap (mungkin sedang dipakai aplikasi lain). Coba lagi.';
+  } else {
+    if (n === 'NotAllowedError' || n === 'PermissionDeniedError' || n === 'SecurityError') {
+      return `Izin ${name} ditolak browser. Klik ikon gembok/${kind === 'cam' ? 'kamera' : 'mikrofon'} di bilah alamat, izinkan ${name} untuk situs ini, lalu coba lagi.`;
+    }
+    if (n === 'NotFoundError' || n === 'DevicesNotFoundError' || n === 'OverconstrainedError') {
+      return `${Name} tidak ditemukan. Pastikan ${name} terpasang dan tidak dimatikan, lalu coba lagi.`;
+    }
+    if (n === 'NotReadableError' || n === 'TrackStartError') return `${Name} sedang dipakai aplikasi lain atau tidak bisa dibuka.`;
+    if (n === 'AbortError') return `Permintaan ${name} dibatalkan.`;
+  }
+  return e.message ? `Gagal menyalakan ${name}: ${e.message}` : `Gagal menyalakan ${name}.`;
 }
 
 export class Game {
@@ -65,6 +90,7 @@ export class Game {
     this.standRequested = false;
     this.afterStand = null; // aksi yang dijalankan setelah server mengonfirmasi berdiri
     this.pendingShare = false;
+    this.mediaPending = { mic: false, cam: false, share: false }; // menunggu izin browser
     this.recorder = null;
     this.lastSent = { x: NaN, z: NaN, ry: 0, moving: false, t: 0 };
     this.clock = new THREE.Clock();
@@ -436,6 +462,11 @@ export class Game {
         this.status = mine.status;
         this.seat = mine.seat || null;
         this.vehicle = mine.vehicle || null;
+        // Sambungan baru = state gerak baru: jangan bawa permintaan berdiri atau
+        // jalur klik dari sambungan lama (posisi sudah dipindah server).
+        this.standRequested = false;
+        this.afterStand = null;
+        this.cancelPath();
         this.jumpState = 'ground';
         this.airSolids = null;
         this.blockSent = false;
@@ -922,20 +953,29 @@ export class Game {
 
   // ---------- Tahap 3: toa ----------
 
+  /** Sisa cooldown toa milikmu (detik, dibulatkan ke atas; 0 = siap). */
+  toaWait() {
+    return Math.max(0, Math.ceil(this.toaLastAt + TOA_COOLDOWN_UI - this.now()));
+  }
+
   openToa() {
     if (this.toa) {
-      if (this.toa.id === this.me.id) { this.hud.toast('Toa-mu masih menyala — tekan 🤙 Toa di toolbar lagi untuk berhenti.'); return; }
+      // Tombol Toa / T saat toa-mu menyala = berhenti (sama dengan tombol ⏹ Berhenti di banner).
+      if (this.toa.id === this.me.id) {
+        this.stopToa();
+        const wait = this.toaWait();
+        this.hud.toast(wait > 0 ? `Toa dihentikan. Toa bisa dipakai lagi ${wait} detik lagi.` : 'Toa dihentikan.');
+        return;
+      }
       this.hud.toast(`${this.toa.name} sedang memakai toa. Tunggu sampai selesai.`);
       return;
     }
-    const now = this.now();
-    const wait = Math.ceil(this.toaLastAt + TOA_COOLDOWN_UI - now);
+    const wait = this.toaWait();
     if (wait > 0) { this.hud.toast(`Toa bisa dipakai lagi ${wait} detik lagi.`); return; }
     this.gamesUi.close();
-    this.toaUi.openCompose((text) => {
-      this.toaLastAt = this.now();
-      this.net.send({ t: 'toa', text });
-    });
+    // Cooldown dicatat saat server mengonfirmasi toa menyala (setToa), bukan saat
+    // mengirim: toa yang ditolak server tidak memicu cooldown palsu di klien.
+    this.toaUi.openCompose((text) => this.net.send({ t: 'toa', text }));
   }
 
   stopToa() {
@@ -948,6 +988,8 @@ export class Game {
     this.toa = toa || null;
     if (toa) {
       this.toaEndAt = this.now() + (toa.secs_left || 0);
+      // Toa-mu menyala: cooldown server dihitung sejak toa dimulai.
+      if (toa.id === this.me.id) this.toaLastAt = this.now() - Math.max(0, TOA_MAX_SECS_UI - (toa.secs_left || 0));
       this.gamesUi.close();
     } else {
       // Toa berhenti: tutup semua koneksi audio & banner.
@@ -955,7 +997,7 @@ export class Game {
       this.closeToaConns();
       this.toaBlocked = false;
       this.toaUi.set(null);
-      if (this.toolbar) this.toolbar.setToa(false);
+      this.updateToaButton();
       return;
     }
     this.toaUi.set(this.toa, {
@@ -963,8 +1005,14 @@ export class Game {
       isAdmin: !!this.me.is_admin,
       endAt: this.toaEndAt,
     });
-    if (this.toolbar) this.toolbar.setToa(true);
+    this.updateToaButton();
     this.syncToa();
+  }
+
+  /** Tombol Toa: menyala / "Berhenti" (toa-mu) / hitung mundur cooldown. */
+  updateToaButton() {
+    if (!this.toolbar) return;
+    this.toolbar.setToa({ active: !!this.toa, mine: !!(this.toa && this.toa.id === this.me.id), wait: this.toa ? 0 : this.toaWait() });
   }
 
   /**
@@ -1165,8 +1213,13 @@ export class Game {
   }
 
   requestStand() {
-    if (this.standRequested) return;
+    // Permintaan yang belum dijawab dalam 1,5 detik (pesan hilang saat koneksi
+    // tersambung ulang, dsb.) boleh dikirim ulang. Dulu bendera ini bisa macet
+    // selamanya: klien merasa duduk, semua input gerak diabaikan sampai reload.
+    const now = this.now();
+    if (this.standRequested && now - this.standRequestedAt < 1.5) return;
     this.standRequested = true;
+    this.standRequestedAt = now;
     this.net.send({ t: 'stand' });
   }
 
@@ -1305,25 +1358,68 @@ export class Game {
 
   // ---------- Media ----------
 
-  async toggleMic() {
+  /**
+   * Jalankan permintaan perangkat (mic/kamera/layar) dengan umpan balik:
+   * tombol berstatus "menunggu", pesan bila izin lama tidak dijawab, dan pesan
+   * galat yang jelas bila gagal. Tombol kembali seperti semula setelahnya.
+   */
+  async requestMedia(kind, task) {
+    const name = MEDIA_NAME[kind];
+    if (this.mediaPending[kind]) {
+      this.hud.toast(`Masih menunggu izin ${name} dari browser — jawab pertanyaan izin di bilah alamat${kind === 'share' ? ' atau pilih layar di jendela berbagi' : ''}.`);
+      return;
+    }
+    this.mediaPending[kind] = true;
+    this.mediaDirty = true;
+    const hint = setTimeout(() => {
+      this.hud.toast(kind === 'share'
+        ? 'Pilih layar, jendela, atau tab yang mau dibagikan di jendela browser…'
+        : `Menunggu izin ${name}… Jawab pertanyaan izin di bilah alamat browser.`, { timeout: 6000 });
+    }, MEDIA_HINT_MS);
+    const giveUp = setTimeout(() => {
+      this.mediaPending[kind] = false;
+      this.mediaDirty = true;
+      this.hud.toast(`Browser belum menjawab permintaan ${name}. Cek ikon izin di bilah alamat, lalu coba lagi.`, { type: 'error', timeout: 8000 });
+    }, MEDIA_GIVE_UP_MS);
     try {
-      await this.media.setMic(!this.media.mic);
+      await task();
+    } catch (e) {
+      const msg = mediaError(e, kind);
+      // Membatalkan pemilihan layar adalah pilihan pengguna: info biasa, bukan galat.
+      this.hud.toast(msg, { type: msg === 'Berbagi layar dibatalkan.' ? '' : 'error', timeout: 7000 });
+    } finally {
+      clearTimeout(hint);
+      clearTimeout(giveUp);
+      this.mediaPending[kind] = false;
+      this.mediaDirty = true;
+    }
+  }
+
+  async toggleMic() {
+    if (this.media.mic) {
+      await this.media.setMic(false);
+      this.net.send({ t: 'media', mic: false, cam: !!this.media.cam });
+      this.mediaDirty = true;
+      return;
+    }
+    await this.requestMedia('mic', async () => {
+      await this.media.setMic(true);
       this.net.send({ t: 'media', mic: !!this.media.mic, cam: !!this.media.cam });
       if (this.media.mic && !this.peers.size) this.hud.toast('Mic aktif. Suaramu hanya terdengar oleh orang di space yang sama.');
-    } catch (e) {
-      this.hud.toast(mediaError(e), { type: 'error', timeout: 7000 });
-    }
-    this.mediaDirty = true;
+    });
   }
 
   async toggleCam() {
-    try {
-      await this.media.setCam(!this.media.cam);
-      this.net.send({ t: 'media', mic: !!this.media.mic, cam: !!this.media.cam });
-    } catch (e) {
-      this.hud.toast(mediaError(e), { type: 'error', timeout: 7000 });
+    if (this.media.cam) {
+      await this.media.setCam(false);
+      this.net.send({ t: 'media', mic: !!this.media.mic, cam: false });
+      this.mediaDirty = true;
+      return;
     }
-    this.mediaDirty = true;
+    await this.requestMedia('cam', async () => {
+      await this.media.setCam(true);
+      this.net.send({ t: 'media', mic: !!this.media.mic, cam: !!this.media.cam });
+    });
   }
 
   async toggleShare() {
@@ -1331,6 +1427,7 @@ export class Game {
       this.media.stopShare();
       this.pendingShare = false;
       this.net.send({ t: 'share', on: false });
+      this.mediaDirty = true;
       return;
     }
     const other = [...this.peers].map((id) => this.players.get(id)).find((p) => p && p.flags.screen);
@@ -1338,14 +1435,11 @@ export class Game {
       this.hud.toast(`${other.name} sedang berbagi layar di space ini — satu presenter per space.`, { type: 'error' });
       return;
     }
-    try {
+    await this.requestMedia('share', async () => {
       const sid = await this.media.startShare(() => { this.pendingShare = false; this.net.send({ t: 'share', on: false }); });
       this.pendingShare = true;
       this.net.send({ t: 'share', on: true, stream: sid });
-    } catch (e) {
-      if (e && e.name === 'NotAllowedError') return; // pengguna membatalkan pemilihan layar
-      this.hud.toast(mediaError(e), { type: 'error', timeout: 7000 });
-    }
+    });
   }
 
   toggleRecord() {
@@ -1399,7 +1493,7 @@ export class Game {
       audioBlocked: this.media.audioBlocked,
     });
     if (this.toolbar) {
-      this.toolbar.setMedia({ mic: !!this.media.mic, cam: !!this.media.cam, screen: !!this.media.screen, rec: !!this.recorder, recSecs: this.recorder ? this.recorder.seconds : null });
+      this.toolbar.setMedia({ mic: !!this.media.mic, cam: !!this.media.cam, screen: !!this.media.screen, rec: !!this.recorder, recSecs: this.recorder ? this.recorder.seconds : null, pending: this.mediaPending });
       const z = this.zoneAt(this.pos.x, this.pos.z);
       const lockable = !!(z && z.kind === 'room' && z.lockable);
       this.toolbar.setLock({ available: lockable, locked: lockable && this.locks.some((l) => l.room === z.id) });
@@ -1510,12 +1604,20 @@ export class Game {
     x = Math.min(Math.max(x, mp.radius), w - mp.radius);
     z = Math.min(Math.max(z, mp.radius), d - mp.radius);
     const grid = new NavGrid(this.world.bounds, this.solids(), mp.radius);
-    // Jalur memutari penghalang bila tujuan bisa dicapai; kalau tujuan ada di dalam
-    // penghalang / tak terjangkau, jalan lurus dan berhenti di sisi penghalang terdekat.
-    const path = grid.find(this.pos.x, this.pos.z, x, z) || [[x, z]];
-    this.path = path;
+    // Jalur memutari penghalang bila tujuan bisa dicapai. Kalau tujuan ada di dalam
+    // penghalang / tak terjangkau, berjalan (tetap memutari penghalang) ke titik
+    // terjangkau terdekat dengan tujuan, yaitu sisi penghalang terdekat.
+    // Dulu: jalan lurus, langsung tertahan dinding, dan berhenti tanpa pesan
+    // (mis. klik minimap ke tengah Ruang Santai yang tertutup meja kopi).
+    const res = grid.findNear(this.pos.x, this.pos.z, x, z);
+    if (!res) {
+      this.cancelPath();
+      this.hud.toast('Titik itu tidak bisa dicapai dari sini.');
+      return;
+    }
+    this.path = res.path;
     this.stuckTime = 0;
-    this.marker.position.set(x, 0.03, z);
+    this.marker.position.set(res.x, 0.03, res.z);
     this.marker.visible = true;
   }
 
@@ -1620,6 +1722,38 @@ export class Game {
   }
 
   loop() {
+    // Jadwalkan frame berikutnya lebih dulu: galat di satu frame tidak boleh
+    // menghentikan loop selamanya (dulu: scene & semua input gerak membeku
+    // sampai halaman dimuat ulang).
+    requestAnimationFrame(() => this.loop());
+    try {
+      this.frame();
+    } catch (e) {
+      this.frameError(e);
+    }
+    try {
+      this.renderer.render(this.scene, this.camera);
+    } catch (e) {
+      this.frameError(e);
+    }
+  }
+
+  /** Catat galat frame (sekali per pesan di konsol, toast paling sering tiap 15 detik). */
+  frameError(e) {
+    const msg = (e && e.message) || String(e);
+    this.frameErrors = this.frameErrors || new Set();
+    if (!this.frameErrors.has(msg)) {
+      this.frameErrors.add(msg);
+      console.error('Galat di loop render:', e);
+    }
+    const now = this.now();
+    if (!this.lastFrameErrorToast || now - this.lastFrameErrorToast > 15) {
+      this.lastFrameErrorToast = now;
+      try { this.hud.toast(`Terjadi galat tampilan: ${msg}. Mohon laporkan ke admin; kalau gerak terasa macet, muat ulang halaman.`, { type: 'error', timeout: 8000 }); } catch { /* abaikan */ }
+    }
+  }
+
+  frame() {
     const dt = Math.min(0.05, this.clock.getDelta());
     const now = this.now();
     if (this.world && this.players.has(this.me.id)) {
@@ -1660,9 +1794,10 @@ export class Game {
         this.lastGamesUi = now;
         this.gamesUi.update({ ...this.games, me: this.me.id, isAdmin: this.me.is_admin });
       }
-      if (this.toa && (!this.lastToaUi || now - this.lastToaUi > 0.25)) {
+      if (!this.lastToaUi || now - this.lastToaUi > 0.25) {
         this.lastToaUi = now;
-        this.toaUi.tick(now);
+        if (this.toa) this.toaUi.tick(now);
+        this.updateToaButton(); // hitung mundur cooldown di tombol Toa
       }
       if (this.mediaDirty || !this.lastMediaUi || now - this.lastMediaUi > 0.5) {
         this.mediaDirty = false;
@@ -1675,8 +1810,6 @@ export class Game {
         this.refreshPeople();
       }
     }
-    this.renderer.render(this.scene, this.camera);
-    requestAnimationFrame(() => this.loop());
   }
 }
 

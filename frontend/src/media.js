@@ -9,6 +9,12 @@ import { api } from './api.js';
 
 export const INSECURE_MSG = 'Mic, kamera, dan berbagi layar butuh HTTPS (atau localhost). Mode HTTP hanya bisa mendengar/menonton orang lain. HTTPS disiapkan di Tahap 4.';
 
+function noDevice(what) {
+  const e = new Error(`tidak ada ${what}`);
+  e.name = 'NotFoundError';
+  return e;
+}
+
 export class MediaMesh {
   /**
    * @param {object} o
@@ -186,12 +192,32 @@ export class MediaMesh {
     this.onChange();
   }
 
+  /**
+   * Gagal cepat bila jelas tidak ada perangkat jenis ini (mis. laptop tanpa
+   * kamera), daripada menunggu getUserMedia. Daftar yang kosong sama sekali
+   * tidak disimpulkan apa-apa (sebagian browser menyembunyikannya sebelum izin).
+   */
+  async ensureDevice(kind) {
+    const md = navigator.mediaDevices;
+    if (!md || !md.enumerateDevices) return;
+    let list;
+    try { list = await md.enumerateDevices(); } catch { return; }
+    if (Array.isArray(list) && list.length && !list.some((d) => d.kind === kind)) {
+      const e = new Error(`tidak ada ${kind}`);
+      e.name = 'NotFoundError';
+      throw e;
+    }
+  }
+
   async setMic(on) {
     if (on) {
       if (!this.secure) throw new Error(INSECURE_MSG);
+      await this.ensureDevice('audioinput');
       const s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      const track = s.getAudioTracks()[0];
+      if (!track) throw noDevice('mikrofon');
       if (this.mic) this.mic.stop();
-      this.mic = s.getAudioTracks()[0];
+      this.mic = track;
     } else if (this.mic) {
       this.mic.stop();
       this.mic = null;
@@ -202,9 +228,12 @@ export class MediaMesh {
   async setCam(on) {
     if (on) {
       if (!this.secure) throw new Error(INSECURE_MSG);
+      await this.ensureDevice('videoinput');
       const s = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 20, max: 30 } } });
+      const track = s.getVideoTracks()[0];
+      if (!track) throw noDevice('kamera');
       if (this.cam) this.cam.stop();
-      this.cam = s.getVideoTracks()[0];
+      this.cam = track;
     } else if (this.cam) {
       this.cam.stop();
       this.cam = null;
@@ -214,7 +243,12 @@ export class MediaMesh {
 
   /** Minta pengguna memilih layar/jendela. `onEnded` dipanggil bila dihentikan dari browser. */
   async startShare(onEnded) {
-    if (!this.canShare) throw new Error(INSECURE_MSG);
+    if (!window.isSecureContext) throw new Error(INSECURE_MSG);
+    if (!this.canShare) {
+      const e = new Error('Browser ini tidak mendukung berbagi layar (coba Chrome/Edge/Firefox di komputer).');
+      e.name = 'NotSupportedError';
+      throw e;
+    }
     const s = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 15, max: 30 } }, audio: true });
     this.stopShare(false);
     this.screen = s;

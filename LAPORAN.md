@@ -604,3 +604,171 @@ Commit lokal keempat: "Tahap 4: auth email OTP + reset (Resend), HTTPS lokal, Do
 ### Berikutnya
 
 Tahap 4 adalah tahap terakhir di brief. Saya berhenti di sini dan **tidak push** ke mana pun. Akun uji hanya dibuat di database sementara (folder scratch), tidak di `data/`.
+
+---
+
+## Perbaikan bug testing Iofi (17 Desember 2026)
+
+Tujuh bug dari `BRIEF-PERBAIKAN-BUG.md` saya kerjakan urut prioritas. Saya tidak menambah fitur. Aturan space, WebRTC, dan game tidak diubah. Uji regresi baru ada di `frontend/scripts/bug-check.mjs`: klien asli di Node (DOM/WebGL tiruan) tersambung ke server uji sungguhan, lewat jalur yang sama dengan pengguna (klik minimap, tombol keyboard, klik tombol toolbar). Skrip ini punya fase kedua `--after-restart` untuk claim meja setelah server di-restart.
+
+Semua uji dijalankan terhadap server uji sementara (port 8795, `GR_DATA_DIR` di folder scratch). Akun uji `smk_*` hanya ada di database sementara itu. `data/gather.sqlite` hanya saya **baca** (mode read-only) untuk menyelidiki bug 2, tidak diubah. Server 8788 milik Mada (PID 14068, exe release) tidak saya matikan, karena build yang dipakai debug, jadi exe release tidak terkunci.
+
+### Bug 1 — Avatar macet setelah keluar Ruang Santai (prioritas tertinggi)
+
+**Status:** diperbaiki pada mekanisme yang bisa menyebabkannya. **Repro persis belum berhasil di Node** (lihat "yang belum terverifikasi").
+
+**Akar masalah.** Skenario Iofi saya ulang persis di Node: masuk lewat minimap, L/L/L, mic, kamera, share, record, toa, lalu keluar pintu. Saya ulang juga dengan perangkat "tidak ada", izin yang tidak pernah dijawab, dan WebSocket yang putus-sambung di tengah. Semua kombinasi itu tetap bisa bergerak. Jadi tidak ada satu langkah yang selalu memicu macet. Yang saya temukan adalah empat jalur yang **bisa** membuat "semua input gerak mati sampai reload", dan keempatnya cocok dengan gejala serta kondisi tes (lewat Cloudflare tunnel yang sempat putus pukul 15:08 UTC, dua tab akun yang sama saling tendang):
+
+1. **Loop render mati permanen bila satu frame melempar error.** `loop()` memanggil `requestAnimationFrame` di **akhir** badan fungsi. Satu exception di mana pun dalam frame (mis. dari state media/rekaman/toa yang setengah jadi) membuat frame berikutnya tidak pernah dijadwalkan. Akibatnya scene membeku dan semua gerak (S, panah, joystick, klik lantai, minimap) mati karena gerak dihitung di loop. Ini persis gejala "harus reload".
+2. **Kunci `standRequested` bisa macet selamanya.** Klik lantai/minimap saat klien mengira masih duduk akan mengirim `stand` lalu menunggu jawaban. Server **diam** bila pemain ternyata sudah berdiri (state klien dan server berbeda, mis. setelah sambung ulang/tendang tab), dan flag itu juga tidak di-reset saat `welcome` baru. Akibatnya semua klik berikutnya ditelan tanpa pesan.
+3. **Klik minimap/lantai ke titik di dalam furnitur.** Contohnya tengah Ruang Santai, yang tertutup meja kopi. A* gagal, lalu klien jatuh ke "jalan lurus", tertahan dinding, dan berhenti di luar ruangan tanpa pesan. **Ini akar masalah catatan minor "klik minimap kadang jalan kadang tidak"**: berhasil bila titiknya kebetulan lantai kosong, gagal bila kena furnitur/dinding. Saya reproduksi: klik minimap di tengah Santai berhenti di (42.6, 9.5), di luar pintu.
+4. **Panggung share layar milik sendiri menutupi hampir seluruh layar** (z-index di atas HUD). Presenter tidak melihat avatarnya, minimap dan joystick tertutup, jadi terasa "tidak bisa jalan" walau sebenarnya bisa.
+
+**Perbaikan.**
+- `game.js`: `loop()` menjadwalkan frame berikutnya **lebih dulu**, lalu menjalankan `frame()` dan render masing-masing di `try/catch`. Error dicatat ke console sekali per pesan dan muncul sebagai toast paling sering tiap 15 detik. Loop tidak bisa mati lagi.
+- `game.js`: `requestStand()` boleh mengirim ulang setelah 1,5 detik tanpa jawaban. `welcome` (sambungan baru) me-reset `standRequested`, `afterStand`, dan jalur klik.
+- `backend/src/hub/motion.rs`: `stand` dari pemain yang sudah berdiri sekarang dijawab ke pengirim saja dengan `seat: null` + posisinya. Klien mendapat konfirmasi, dan pemain lain tidak menerima apa pun. Ada uji Rust baru `stand_when_already_standing_still_answers_sender_only`.
+- `collision.js` + `game.js`: `NavGrid.findNear()`. Bila tujuan tidak terjangkau, avatar berjalan (tetap memutari penghalang) ke sel terjangkau terdekat dengan tujuan, dan penanda klik dipasang di sana. Bila memang tidak ada titik yang lebih dekat, muncul toast "Titik itu tidak bisa dicapai dari sini.", bukan diam.
+- `mediaUi.js` + `style.css`: layar yang kamu bagikan sendiri tampil sebagai pratinjau kecil di pojok (tombol "Perbesar" tetap ada). Panggung share diletakkan di bawah HUD (z-index 4), sehingga minimap, joystick, dan toolbar selalu bisa diklik. Penonton tetap mendapat panggung besar seperti sebelumnya.
+
+**Cara verifikasi.** `bug-check.mjs` bagian Bug 1 dan 1b (semua ✔):
+- Klik minimap ke tengah Santai (meja kopi) tetap membawa avatar masuk ruangan.
+- L/L/L, M, V, share (dicek tampil kecil), record, dan toa semuanya jalan.
+- Klik lantai di luar pintu membawa avatar keluar, dan loop tetap berjalan.
+- S 1,56 m, panah kiri 1,60 m, joystick 3,10 m, klik minimap 14,2 m.
+- Dengan `frame()` sengaja melempar error 3×, loop tetap jalan dan W masih menggerakkan avatar.
+- `cargo test` mencakup uji `stand` baru.
+
+**Yang belum terverifikasi.** Gejala persis di browser Iofi belum bisa saya reproduksi, jadi saya **tidak bisa memastikan** mana dari empat jalur di atas yang terjadi saat itu. Error JavaScript dari browser Iofi tidak tercatat di mana pun. Perbaikan (1) kini menampilkan toast "Galat di loop render…" dan menulis ke console bila hal serupa terjadi lagi, jadi tes ulang berikutnya akan memberi petunjuk. Mohon Iofi mengulang skenario yang sama di browser.
+
+### Bug 2 — Claim Meja B4 hilang setelah reload
+
+**Status:** server dan klien **terbukti menyimpan dan menampilkan claim** setelah reload dan setelah restart server. **Penyebab laporan Iofi belum terkonfirmasi.**
+
+**Penyelidikan.**
+- Database produksi (dibaca read-only) masih memuat claim aktif `desk-r2-c4` (Meja B4) milik akun `mada`, dibuat 15:13:18 UTC, tanpa `released_at`.
+- Log server menunjukkan reload pukul 15:18:57–59 UTC, dan server 8788 berjalan terus sejak pagi tanpa restart. Jadi claim **tidak pernah hilang di server**.
+- Kode yang melepas claim hanya ada di tiga tempat: dilepas pemilik, dilepas admin, dan "pindah meja" saat claim meja lain. Tidak ada yang terpicu reload/disconnect.
+- Di klien, `welcome` membawa daftar claim, dan `setWorld` maupun `welcome` memanggil `updateClaims`.
+
+Kemungkinan yang tersisa (belum bisa dibuktikan): Iofi melihat dari tab/akun lain, atau tab yang sedang ditendang. Log mencatat dua tab `mada` saling tendang pukul 15:12:39, tepat sebelum claim. Bisa juga yang terjadi adalah gejala loop render beku dari bug 1, yang membuat scene tidak diperbarui.
+
+**Perbaikan.** Tidak ada perubahan kode khusus bug 2, karena tidak ditemukan cacat. Perbaikan loop di bug 1 mencegah scene "beku dengan state lama".
+
+**Cara verifikasi (end-to-end, server sungguhan).**
+- `bug-check.mjs` bagian Bug 2: jalan ke Meja B4, tekan C, claim muncul, dan papan nama menampilkan pemilik. Lalu "reload" (klien baru dari nol): claim dan papan nama tetap ada.
+- Server uji **dimatikan dan dinyalakan lagi** dengan data yang sama, lalu `bug-check.mjs --after-restart`: sesi tetap berlaku, claim `desk-r2-c4` masih dikirim server, dan papan nama menampilkan nama pemilik. Lolos dua kali (data uji berbeda).
+
+**Yang belum terverifikasi.** Tampilan di browser sungguhan setelah reload. Mohon Iofi mengulang: claim, reload (satu tab saja), restart server, lalu lihat papan nama.
+
+### Bug 3 — Mic/kamera/share tanpa umpan balik
+
+**Akar masalah.** Error `getUserMedia`/`getDisplayMedia` hanya ditampilkan sebagai teks generik (atau tidak sama sekali). Saat browser tidak pernah menjawab izin, tombol tidak menunjukkan apa pun dan menekan lagi memicu permintaan ganda. Bila `getUserMedia` "berhasil" tanpa track, mic/kamera dianggap menyala.
+
+**Perbaikan.**
+- `game.js`: `mediaError()` memberi pesan Indonesia per kasus:
+  - Perangkat tidak ditemukan: "Mikrofon/Kamera tidak ditemukan. Pastikan … terpasang …".
+  - Izin ditolak browser: "Izin mikrofon ditolak browser. Klik ikon gembok … lalu coba lagi."
+  - Izin share ditolak sistem operasi.
+  - "Berbagi layar dibatalkan." (info biasa, bukan galat).
+  - Perangkat dipakai aplikasi lain.
+  - Browser tidak mendukung share.
+- `requestMedia()`: selama menunggu izin, tombol diberi kelas `pending` (berkedip). Setelah 1,5 detik muncul toast petunjuk. Menekan lagi memunculkan toast "Masih menunggu izin…", bukan permintaan ganda. Setelah 20 detik tanpa jawaban, tombol kembali normal dan ada toast. Apa pun hasilnya, tombol kembali ke keadaan sebenarnya.
+- `media.js`: `ensureDevice()` mengecek `enumerateDevices` sebelum meminta (tanpa mengganggu bila daftar kosong karena izin belum ada). Track kosong dianggap "tidak ditemukan".
+
+**Cara verifikasi.** `bug-check.mjs` bagian Bug 3 (semua ✔). Untuk mic, kamera, dan share pada mode tanpa perangkat, izin ditolak, dan share dibatalkan, toast yang benar muncul dan tombol kembali normal (bukan `active`/`pending`). Mode izin menggantung: tombol `pending`, toast petunjuk, tekan lagi memunculkan toast, dan avatar tetap bisa bergerak. `media-check`, `ui-check`, `game-check` tetap lolos.
+
+**Yang belum terverifikasi.** Nama error asli tiap browser (Chrome/Edge/Firefox) di laptop tanpa kamera/mic. Simulasi memakai nama error standar (`NotFoundError`, `NotAllowedError`). Pembedaan "ditolak sistem" vs "dibatalkan" pada share mengandalkan pesan Chrome ("by system"), jadi browser lain akan menampilkan "dibatalkan".
+
+### Bug 4 — Toolbar overflow di 1198×489, joystick, overlay bertumpuk
+
+**Akar masalah.** Toolbar dipusatkan dengan `left: 50%` + `translateX(-50%)`. Elemen absolut seperti itu lebarnya dibatasi sisa ruang dari titik 50%, sehingga toolbar 16 tombol × 58 px terpotong di kedua sisi dan scrollbar-nya disembunyikan. Joystick selalu tampil di desktop. Di stage pendek, panel tombol gerak + teks bantuan (kiri bawah), toolbar, minimap, dan banner toa saling menimpa.
+
+**Perbaikan** (`style.css`, CSS saja, berdasarkan **ukuran stage** lewat container query, bukan ukuran jendela, karena panel samping memakan 340 px):
+- Toolbar ada di kontainer selebar stage (flex, rata tengah). Bila tetap tidak muat, toolbar bisa digulir dengan scrollbar tipis yang terlihat.
+- Stage ≤1100 px: tombol jadi ikon saja (label disembunyikan, tooltip tetap). Minimap mengecil, dan banner toa selebar stage dengan HUD atas turun di bawahnya.
+- Stage ≤1420 px: panel bantuan kiri bawah naik di atas toolbar.
+- Stage pendek ≤620 px: minimap 150 px, teks bantuan disembunyikan, tombol gerak lebih kecil, kartu aksi bisa digulir, dan panggung share menyesuaikan. Di ≤460 px panel tombol gerak disembunyikan.
+- Joystick hanya tampil bila ada pointer sentuh (`any-pointer: coarse`).
+- Banner toa di layar lebar dibatasi agar tidak menimpa badge space dan minimap.
+- Kelas `.tool.pending` (bug 3) dan `.tool.cooldown` (bug 5) mendapat gaya sendiri.
+
+**Cara verifikasi.** `npm run build` lolos, dan `ui-check`/`game-check` lolos (DOM tiruan, tanpa layout). Tata letak saya **hitung** dari CSS:
+- **1198×489:** stage 858×489. Toolbar ikon-saja ±700 px, jadi muat. Minimap ±14–165 px dari atas. Panel tombol gerak berada 78–160 px dari bawah, di atas toolbar (14–59 px dari bawah).
+- **1912×905:** stage 1572 px. Tidak ada aturan kecil yang aktif, jadi tampilan sama seperti sebelumnya, kecuali joystick tidak tampil di desktop.
+
+**Yang belum terverifikasi.** **Tidak ada pengecekan visual di browser sungguhan**, karena brief melarang browser automation. Mohon dicek manual di 1198×489, 1912×905, dan HP. Container query (`container-type: size`) butuh Chrome/Edge 105+, Firefox 110+, atau Safari 16+. Di browser lebih lama, tampilan kembali ke gaya lama (toolbar tetap bisa digulir).
+
+### Bug 5 — Tekan Toa lagi tidak menghentikan banner
+
+**Akar masalah.** `openToa()` selalu memeriksa cooldown dulu. Saat toa-mu sendiri sedang aktif, cooldown pasti berjalan, jadi tombol hanya memunculkan toast "tunggu N detik" dan tidak menyentuh banner. Selain itu, cooldown dihitung dari saat form dikirim, bukan dari data server.
+
+**Perbaikan** (`game.js`, `toolbar.js`):
+- Tekan T atau tombol Toa saat toa-mu aktif akan memanggil `stopToa()` (pesan server yang sama dengan tombol "Berhenti"), disertai toast "Toa dihentikan. Toa bisa dipakai lagi N detik lagi."
+- Selama toa-mu aktif, tombol toolbar berubah jadi ⏹️ "Stop toa". Setelahnya tombol menampilkan cooldown `Toa 47d` (abu-abu, kelas `cooldown`), diperbarui tiap 0,25 detik.
+- Tekan lagi saat cooldown memunculkan toast sisa detik tanpa membuka form.
+- Cooldown tetap ditegakkan server seperti sebelumnya. Klien kini menghitung waktu mulai dari sisa durasi yang dikirim server.
+- Tombol "Berhenti" di banner tidak diubah.
+
+**Cara verifikasi.** `bug-check.mjs` bagian Bug 5 (semua ✔): tombol menunjukkan "Stop toa" saat aktif, T menghentikan banner, toast berisi sisa cooldown, tombol menampilkan `Toa 47d`, dan T lagi tidak membuka form. `t3-check` (termasuk tombol Berhenti dan toast "detik lagi") serta `smoke-t3` tetap lolos.
+
+### Bug 6 — Papan "RUANG SANTAI" terpotong / tumpang tindih
+
+**Akar masalah.** Ada dua hal yang bertumpuk di Santai (dan Pantry):
+1. **Neon "SANTAI" tepat di depan papan nama pintu "Ruang Santai".** Keduanya di x=41, menghadap selatan, pada ketinggian yang beririsan (neon 2,13–2,68 m, papan pintu ±2,45–2,75 m). Neon "PANTRY" bertumpuk dengan papan pintu Pantry dengan cara yang sama.
+2. **Label lantai "RUANG SANTAI" hanya 0,7 m dari dinding depan** setinggi 2,4 m. Dari sudut kamera bawaan, dinding menutupi lantai ±1,7 m di belakangnya, jadi label terpotong dinding. Lebar maksimum label juga dihitung dari lebar ruangan, padahal label dipusatkan di pintu (yang tidak di tengah ruangan).
+
+**Perbaikan.**
+- `shared/world.json`: neon SANTAI dipindah ke x=44,6, dan neon PANTRY ke x=55,5. Keduanya di dinding depan di samping pintu, setinggi 1,7 m (field `y` baru; server meneruskan `decor` apa adanya).
+- `office.js` `buildNeon` memakai `y` bila ada.
+- `office.js` `roomLabel`: lebar maksimum dihitung dari jarak ke dinding terdekat di kedua sisi titik tengah. Untuk ruangan berpintu selatan yang cukup dalam (≥5 m), label digeser 2 m dari dinding bila tempat itu tidak tertutup furnitur (dicek otomatis). Sub-label "TERBUKA · TIDAK BISA DIKUNCI" ikut bergeser.
+- Ruangan lain sudah diperiksa:
+  - Meeting Besar/Kecil, Focus 1/2, Santai, dan Pantry ikut aturan baru.
+  - Presentasi/Lounge (pintu barat) tetap.
+  - Neon GAME/PRESENTASI/LOUNGE tidak dekat papan pintu.
+  - Neon BOXING menghadap selatan sedangkan papan pintu Boxing menghadap utara. Keduanya bidang satu sisi, jadi tidak pernah terlihat bersamaan.
+
+**Cara verifikasi.** `bug-check.mjs` bagian Bug 6 (semua ✔):
+- 13 label lantai di 10 ruangan berada utuh di dalam dinding ruangannya.
+- Label RUANG SANTAI berjarak 2,00 m dari dinding depan.
+- Tidak ada neon yang menumpuk papan pintu dengan arah hadap sama.
+
+`fake-dom.mjs` kini memberi `measureText` kira-kira (bukan lebar tetap 60 px) supaya ukuran label mendekati browser. `scene-check` lolos.
+
+**Yang belum terverifikasi.** Tampilan visual 3D sesungguhnya (tanpa browser automation). Saat menguji pemeriksaan neon pada data lama, server sudah memuat `world.json` baru, jadi pemeriksaan neon belum pernah benar-benar dijalankan terhadap posisi neon lama. Logikanya cocok dengan posisi lama (x 41, y 2,4, menghadap selatan, di depan pintu Santai).
+
+### Bug 7 — Emoji Hormat tampil kotak
+
+**Akar masalah.** 🫡 (U+1FAE1, Emoji 14) tidak ada di font Segoe UI Emoji Windows 10. Di blok yang sama ada 🪜 (Emoji 13, dipakai di Tangga & Ular) dan 🪑 (Emoji 12, dipakai di label duduk/kursi), yang juga berisiko jadi kotak di Windows 10.
+
+**Perbaikan.** Hormat 🫡 → 🎖️ (`toolbar.js`). 🪜 → ⬆️ (`gamesUi.js`). 🪑 → 💺 (`admin.js`, `hud.js`, `panel.js`). Gerakan dan emote lain sudah dicek dan memakai emoji lama (Unicode ≤ 10), jadi tidak diubah.
+
+**Cara verifikasi.** `bug-check.mjs` bagian Bug 7 memindai semua file `frontend/src` dan memastikan tidak ada karakter di blok U+1FA70–U+1FAFF. Ekspresi Hormat kini 🎖️. **Belum dilihat langsung di Windows 10.**
+
+### Catatan minor
+
+- **OTP:** tetap tanpa tombol lewati. Layar aktivasi (`main.js`) kini menjelaskan: "Langkah ini wajib dan tidak bisa dilewati: email yang terverifikasi adalah satu-satunya cara memulihkan akun bila lupa password, dan memastikan email itu benar milikmu. Kode belum masuk? Cek folder spam, atau tunggu lalu tekan 'Kirim ulang kode'." `auth-check` lolos.
+- **Klik minimap kadang jalan kadang tidak:** akar masalahnya sama dengan bug 1 butir 3 (tujuan di dalam furnitur/dinding), dan sudah diperbaiki bersama bug 1.
+
+### Verifikasi
+
+| Pemeriksaan | Hasil |
+|---|---|
+| `cargo test` | lolos: 121 + 13 uji, termasuk uji `stand` baru |
+| `cargo clippy --all-targets -- -D warnings` | lolos, tanpa warning |
+| `cargo fmt --check` | lolos |
+| `npm run build` | lolos |
+| `scripts/smoke.mjs` dan `--tour` | lolos |
+| `scripts/smoke-t2.mjs`, `scripts/smoke-t3.mjs` | lolos |
+| `frontend/scripts/media-check`, `ui-check`, `game-check`, `t3-check`, `scene-check`, `auth-check` | lolos |
+| `frontend/scripts/bug-check.mjs` (baru) | 55 pemeriksaan lolos, plus fase `--after-restart` 4 pemeriksaan lolos |
+
+Uji Node dijalankan terhadap build debug di port 8795 dengan data sementara. Server uji dimatikan setelah selesai. Server 8788 Mada tidak disentuh dan masih menjalankan exe **lama**, jadi perlu restart dengan build baru (`cargo build --release` setelah server dimatikan, lalu `npm run build` sudah dijalankan) sebelum Iofi mengetes ulang.
+
+### Belum dikerjakan (sesuai brief)
+
+Tes interaksi dua akun, suara WebRTC dua arah, avatar foto, dan deploy Docker tidak disentuh di putaran ini.
+
+### Commit
+
+Satu commit lokal: "Perbaikan bug testing Iofi". Tidak ada push.

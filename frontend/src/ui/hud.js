@@ -82,7 +82,7 @@ export class Hud {
               ctx.isAdmin ? btn('Admin: buka paksa', 'admin-unlock', 'btn small ghost') : null));
           break;
         case 'seated':
-          sec.append(h('div', { class: 'msg' }, '🪑 Kamu sedang duduk. Gerak atau tekan E untuk berdiri.'),
+          sec.append(h('div', { class: 'msg' }, '💺 Kamu sedang duduk. Gerak atau tekan E untuk berdiri.'),
             h('div', { class: 'row' }, btn(kb('E', 'Berdiri'), 'interact')));
           break;
         case 'driving':
@@ -96,7 +96,7 @@ export class Hud {
           sec.append(h('div', { class: 'msg' }, `${ctx.vehicle === 'car' ? '🚗' : '🚲'} Sedang dipakai ${ctx.byName}.`));
           break;
         case 'seat':
-          sec.append(h('div', { class: 'row' }, btn(kb('E', `Duduk${ctx.label ? ` di ${ctx.label}` : ''} 🪑`), 'interact')));
+          sec.append(h('div', { class: 'row' }, btn(kb('E', `Duduk${ctx.label ? ` di ${ctx.label}` : ''} 💺`), 'interact')));
           break;
         case 'boxing':
           if (ctx.ko) {

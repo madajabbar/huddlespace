@@ -101,6 +101,9 @@ function showAuth(cfg) {
       fields.append(
         h('p', { class: 'auth-step' }, `Kode 6 digit sudah dikirim ke ${ctx.email || 'email pendaftaran'} untuk akun `, h('b', {}, ctx.username), '. Berlaku 10 menit.'),
         input('code', 'Kode OTP', 'text', { inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '6', class: 'otp-input', autofocus: true }),
+        h('p', { class: 'auth-step auth-why' },
+          'Langkah ini wajib dan tidak bisa dilewati: email yang terverifikasi adalah satu-satunya cara memulihkan akun bila lupa password, dan memastikan email itu benar milikmu. ',
+          'Kode belum masuk? Cek folder spam, atau tunggu lalu tekan "Kirim ulang kode".'),
         devNote(),
       );
       submit.textContent = 'Aktifkan akun & masuk';

@@ -91,7 +91,7 @@ kbd {
   transition: grid-template-columns .25s ease;
 }
 .app.panel-min { grid-template-columns: 1fr var(--strip-w); }
-.stage { position: relative; overflow: hidden; min-width: 0; }
+.stage { position: relative; overflow: hidden; min-width: 0; container: stage / size; }
 .stage canvas.scene { display: block; width: 100%; height: 100%; outline: none; touch-action: none; }
 
 .hud { position: absolute; pointer-events: none; z-index: 5; }
@@ -124,9 +124,12 @@ kbd {
 .minimap.collapsed canvas { display: none; }
 
 /* Toolbar bawah */
-.hud-bottom { left: 50%; bottom: 14px; transform: translateX(-50%); max-width: calc(100% - 24px); }
-.toolbar { display: flex; gap: 4px; padding: 6px; align-items: center; overflow-x: auto; scrollbar-width: none; }
-.toolbar::-webkit-scrollbar { display: none; }
+.hud-bottom { left: 12px; right: 12px; bottom: 14px; display: flex; justify-content: center; }
+.hud-bottom > .menu { pointer-events: auto; }
+.toolbar { display: flex; gap: 4px; padding: 6px; align-items: center; max-width: 100%; overflow-x: auto; scrollbar-width: thin; scrollbar-color: rgba(214,165,78,.45) transparent; }
+.toolbar::-webkit-scrollbar { height: 4px; }
+.toolbar::-webkit-scrollbar-thumb { background: rgba(214,165,78,.45); border-radius: 4px; }
+.tool { flex: none; }
 .tool {
   position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px;
   min-width: 58px; padding: 7px 8px 5px; border-radius: 11px; border: 0; cursor: pointer;
@@ -179,7 +182,7 @@ kbd {
 .keys .k.on { background: var(--brass); color: var(--walnut-900); border-color: #9c7430; transform: translateY(1px); box-shadow: 0 0 12px rgba(214,165,78,.6); }
 .keys .k.shift { grid-column: 1 / span 3; font-size: 10px; }
 .keys .k.empty { visibility: hidden; }
-.hint { font-size: 11px; color: var(--muted); margin-top: 6px; text-align: center; }
+.hint { font-size: 11px; color: var(--muted); margin-top: 6px; text-align: center; max-width: 200px; }
 
 /* Toast & notifikasi */
 .toasts { position: absolute; bottom: 96px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 30; align-items: center; pointer-events: none; }
@@ -322,7 +325,7 @@ kbd {
 .rec-badge .btn { margin-left: 4px; }
 .audio-unlock { pointer-events: auto; }
 .audio-unlock.hidden { display: none; }
-.screen-stage { position: absolute; z-index: 6; inset: 70px 16px 92px 16px; display: flex; flex-direction: column; border-radius: 16px; overflow: hidden; padding: 0; }
+.screen-stage { position: absolute; z-index: 4; inset: 70px 16px 92px 16px; display: flex; flex-direction: column; border-radius: 16px; overflow: hidden; padding: 0; }
 .screen-stage.hidden { display: none; }
 .screen-stage .bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; background: rgba(29,20,17,.9); font-size: 13px; font-weight: 600; }
 .screen-stage .bar .title { color: var(--neon-cyan); }
@@ -440,3 +443,63 @@ canvas.boxing { cursor: crosshair; }
 .otp-input { letter-spacing: 8px; font-size: 22px !important; text-align: center; font-variant-numeric: tabular-nums; }
 .dev-note { font-size: 12px; line-height: 1.45; padding: 8px 10px; border-radius: 10px; margin: 4px 0 10px; background: rgba(214,165,78,.12); border: 1px dashed rgba(214,165,78,.5); color: var(--cream-dim); }
 .email-modal { width: min(440px, 100%); }
+
+/* ---------- Perbaikan bug testing Iofi (17 Des 2026) ---------- */
+
+/* Bug 3: tombol media menunggu jawaban izin browser. */
+.tool.pending { color: var(--brass-soft); }
+.tool.pending .ico { filter: none; opacity: 1; animation: recPulse 1s infinite; }
+/* Bug 5: cooldown toa terlihat di tombolnya. */
+.tool.cooldown { color: var(--muted); }
+.tool.cooldown .ico { filter: grayscale(1); opacity: .55; }
+
+/* Bug 4: joystick hanya di perangkat sentuh (desktop memakai WASD/panah + klik lantai). */
+@media not (any-pointer: coarse) {
+  .joystick { display: none; }
+}
+/* Banner toa di antara badge space (kiri) dan minimap (kanan), tidak menimpa keduanya;
+   strip media/REC turun di bawahnya. */
+.toa { max-width: min(820px, calc(100% - 770px)); min-width: 300px; }
+.stage:has(> .toa:not(.hidden)) .hud-top { top: 96px; }
+
+/* Stage sedang: toolbar tanpa label (ikon + tooltip), bantuan gerak naik di atas toolbar. */
+@container stage (max-width: 1420px) {
+  .hud-bl { bottom: 78px; }
+}
+@container stage (max-width: 1100px) {
+  .tool { min-width: 42px; padding: 7px 6px 6px; }
+  .tool .lbl { display: none; }
+  .tool .ico { font-size: 20px; }
+  .tool kbd { top: 1px; left: 2px; font-size: 8px; }
+  .tool-sep { margin: 4px 2px; }
+  .hud-tl { max-width: min(330px, calc(100% - 210px)); }
+  .minimap canvas { width: 160px !important; height: auto !important; }
+  /* Stage sempit: banner toa selebar stage (maks 2 baris), HUD atas turun di bawahnya. */
+  .toa { top: 10px; max-width: calc(100% - 20px); min-width: 0; width: calc(100% - 20px); padding: 8px 12px; gap: 6px 10px; }
+  .toa-text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 14px; }
+  .stage:has(> .toa:not(.hidden)) .hud-tl,
+  .stage:has(> .toa:not(.hidden)) .hud-top { top: 92px; }
+  .screen-stage.mini { width: 240px; height: 150px; }
+}
+/* Stage pendek (mis. jendela 1198×489): minimap kecil, tanpa teks bantuan, kartu aksi bisa digulir. */
+@container stage (max-height: 620px) {
+  .minimap canvas { width: 150px !important; height: auto !important; }
+  .hint { display: none; }
+  .keys { padding: 5px; grid-template-columns: repeat(3, 24px); grid-template-rows: 24px 24px 18px; gap: 3px; }
+  .keys .k { font-size: 10px; border-bottom-width: 2px; }
+  .keys .k.shift { font-size: 9px; }
+  .action-card { max-height: calc(100cqh - 250px); overflow-y: auto; }
+  .screen-stage { inset: 64px 16px 76px 16px; }
+  .screen-stage.mini { inset: auto 16px 76px auto; width: 220px; height: 140px; }
+  .game-panel { max-height: calc(100% - 150px); }
+}
+@container stage (max-height: 460px) {
+  .keys { display: none; }
+}
+@media (min-width: 761px) {
+  @container stage (max-width: 1100px) {
+    .stage:has(> .toa:not(.hidden)) .hud-tr { top: 92px; }
+  }
+}
+/* Catatan OTP: alasan langkah verifikasi wajib. */
+.auth-why { font-size: 12px; opacity: .85; }

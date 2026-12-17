@@ -111,7 +111,11 @@ export class MediaUi {
     }
     if (!sharers.some((s) => s.id === this.stageId)) {
       this.stageId = sharers[0].id;
-      this.minimized = false;
+      // Layarmu sendiri tampil sebagai pratinjau kecil di pojok: panggung besar
+      // menutupi avatar, lantai, minimap, dan joystick, sehingga pembagi layar
+      // tidak bisa (dan tidak terlihat) berjalan keluar. Penonton tetap mendapat
+      // panggung besar. "Perbesar" tetap tersedia.
+      this.minimized = !!sharers[0].mine;
     }
     const cur = sharers.find((s) => s.id === this.stageId);
     this.stageEl.classList.remove('hidden');

@@ -6,7 +6,7 @@ import { h, STATUS_LABEL } from '../util.js';
 export const GESTURES = [
   ['thumbs', '👍', 'Jempol', '1'],
   ['clap', '👏', 'Tepuk tangan', '2'],
-  ['salute', '🫡', 'Hormat', '3'],
+  ['salute', '🎖️', 'Hormat', '3'],
   ['celebrate', '🎉', 'Selebrasi', 'X'],
   ['backflip', '🤸', 'Backflip', 'F'],
 ];
@@ -95,9 +95,26 @@ export class Toolbar {
     this.boxing = on;
   }
 
-  /** Toa sedang menyala (milik sendiri atau orang lain). */
-  setToa(on) {
-    if (this.toaBtn) this.toaBtn.classList.toggle('active', !!on);
+  /**
+   * Status tombol Toa. state: { active (ada toa menyala), mine (toa-mu),
+   * wait (sisa cooldown-mu, detik) }. Boolean lama tetap diterima.
+   */
+  setToa(state) {
+    if (!this.toaBtn) return;
+    const st = typeof state === 'object' && state ? state : { active: !!state };
+    const key = `${!!st.active}|${!!st.mine}|${st.wait || 0}`;
+    if (key === this.toaKey) return;
+    this.toaKey = key;
+    const cooling = !st.active && st.wait > 0;
+    this.toaBtn.classList.toggle('active', !!st.active);
+    this.toaBtn.classList.toggle('cooldown', cooling);
+    this.toaBtn.querySelector('.ico').textContent = st.mine ? '⏹️' : '📢';
+    this.toaBtn.querySelector('.lbl').textContent = st.mine ? 'Stop toa' : cooling ? `Toa ${st.wait}d` : 'Toa';
+    this.toaBtn.title = st.mine
+      ? 'Hentikan toa-mu sekarang (T)'
+      : cooling
+        ? `Toa bisa dipakai lagi ${st.wait} detik lagi (jeda 60 detik per orang)`
+        : 'Toa pengumuman ke seluruh kantor (T)';
   }
 
   setStatus(s) {
@@ -106,15 +123,17 @@ export class Toolbar {
   }
 
   /** Status tombol media. */
-  setMedia({ mic, cam, screen, rec, recSecs }) {
-    const set = (b, on, ico, offIco) => {
+  setMedia({ mic, cam, screen, rec, recSecs, pending = {} }) {
+    const set = (b, on, ico, offIco, wait) => {
       b.classList.toggle('active', on);
       b.classList.toggle('off', !on);
+      // Menunggu izin browser: tombol berdenyut sampai ada jawaban.
+      b.classList.toggle('pending', !!wait && !on);
       if (ico) b.querySelector('.ico').textContent = on ? ico : offIco;
     };
-    set(this.micBtn, mic, '🎙️', '🔇');
-    set(this.camBtn, cam, '📷', '📷');
-    set(this.shareBtn, screen);
+    set(this.micBtn, mic, '🎙️', '🔇', pending.mic);
+    set(this.camBtn, cam, '📷', '📷', pending.cam);
+    set(this.shareBtn, screen, null, null, pending.share);
     set(this.recBtn, rec);
     this.recBtn.classList.toggle('rec', rec);
     this.recBtn.querySelector('.lbl').textContent = rec && recSecs != null ? `${String(Math.floor(recSecs / 60)).padStart(2, '0')}:${String(recSecs % 60).padStart(2, '0')}` : 'Record';

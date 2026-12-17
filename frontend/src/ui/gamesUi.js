@@ -192,7 +192,7 @@ export class GamesUi {
         const jump = jumps.get(n);
         const cell = h('div', { class: `game-cell${jump ? (jump > n ? ' ladder' : ' snake') : ''}${roll && roll.to === n ? ' landed' : ''}` },
           h('span', { class: 'n' }, String(n)));
-        if (jump) cell.append(h('span', { class: 'jump' }, jump > n ? `🪜${jump}` : `🐍${jump}`));
+        if (jump) cell.append(h('span', { class: 'jump' }, jump > n ? `⬆️${jump}` : `🐍${jump}`));
         for (const p of byPos.get(n) || []) cell.append(h('span', { class: 'tok', title: p.name }, p.name.slice(0, 2)));
         grid.append(cell);
       }
@@ -201,7 +201,7 @@ export class GamesUi {
     const turn = sess.players.find((p) => p.id === sess.turn);
     const myTurn = sess.turn === me;
     const rollTxt = roll
-      ? `${(sess.players.find((p) => p.id === roll.id) || {}).name || '?'} melempar ${roll.dice}${roll.auto ? ' (otomatis)' : ''}: ${roll.from} → ${roll.landed}${roll.via === 'ladder' ? ' 🪜' : roll.via === 'snake' ? ' 🐍' : roll.via === 'bounce' ? ' ↺' : ''}${roll.to !== roll.landed ? ` → ${roll.to}` : ''}`
+      ? `${(sess.players.find((p) => p.id === roll.id) || {}).name || '?'} melempar ${roll.dice}${roll.auto ? ' (otomatis)' : ''}: ${roll.from} → ${roll.landed}${roll.via === 'ladder' ? ' ⬆️' : roll.via === 'snake' ? ' 🐍' : roll.via === 'bounce' ? ' ↺' : ''}${roll.to !== roll.landed ? ` → ${roll.to}` : ''}`
       : 'Lempar dadu untuk memulai.';
     wrap.append(h('div', { class: 'game-roll' }, h('span', {}, rollTxt), turn ? h('b', {}, `Giliran: ${turn.name}${myTurn ? ' (kamu)' : ''}`) : null));
     wrap.append(h('div', { class: 'game-players-list' }, sess.players.map((p) =>

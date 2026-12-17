@@ -22,11 +22,20 @@ class ClassList {
     return want;
   }
 }
+// measureText kira-kira (±0,6 × ukuran font per karakter, huruf besar lebih
+// lebar) supaya ukuran label teks di scene mendekati browser.
+let ctxFont = '48px sans-serif';
+const approxWidth = (text) => {
+  const px = parseInt((String(ctxFont).match(/(\d+)px/) || [0, 48])[1], 10);
+  let w = 0;
+  for (const ch of String(text)) w += ch === ' ' ? 0.28 : /[A-Z]/.test(ch) ? 0.68 : ch.codePointAt(0) > 0x2000 ? 1.1 : 0.55;
+  return w * px;
+};
 const ctx2d = new Proxy({}, {
-  get: (_, k) => (k === 'measureText' ? () => ({ width: 60 })
+  get: (_, k) => (k === 'measureText' ? (t) => ({ width: approxWidth(t) }) : k === 'font' ? ctxFont
     : (k === 'createLinearGradient' || k === 'createRadialGradient') ? () => ({ addColorStop() {} })
       : k === 'getImageData' ? () => ({ data: new Uint8ClampedArray(4) }) : () => {}),
-  set: () => true,
+  set: (_, k, v) => { if (k === 'font') ctxFont = v; return true; },
 });
 export const counters = { drawImages: 0, sources: 0, disconnected: 0 };
 const ctxCounting = new Proxy(ctx2d, { get: (t, k) => (k === 'drawImage' ? () => { counters.drawImages++; } : t[k]), set: () => true });

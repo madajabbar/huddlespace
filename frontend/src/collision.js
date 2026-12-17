@@ -101,6 +101,52 @@ export class NavGrid {
     return true;
   }
 
+  /**
+   * Seperti `find`, tetapi bila tujuan ada di dalam penghalang atau tidak
+   * terjangkau (mis. di atas meja, di balik dinding, di ruangan terkunci),
+   * berjalan ke titik terjangkau yang paling dekat dengan tujuan, yaitu sisi
+   * penghalang terdekat. Hasil: { path, x, z, exact }, atau null bila tidak ada
+   * titik terjangkau yang lebih dekat dari posisi sekarang.
+   */
+  findNear(sx, sz, tx, tz) {
+    const direct = this.find(sx, sz, tx, tz);
+    if (direct) return { path: direct, x: tx, z: tz, exact: true };
+    // Telusuri semua sel bebas yang terjangkau dari posisi sekarang (aturan
+    // langkah sama dengan A*: tanpa memotong sudut), ambil yang terdekat ke tujuan.
+    const C = this.cols;
+    const [si, sj] = this.cellOf(sx, sz);
+    const start = sj * C + si;
+    const seen = new Uint8Array(C * this.rows);
+    const queue = new Int32Array(C * this.rows);
+    let head = 0, tail = 0;
+    queue[tail++] = start;
+    seen[start] = 1;
+    const distTo = (c) => Math.hypot(((c % C) + 0.5) * CELL - tx, (((c / C) | 0) + 0.5) * CELL - tz);
+    let best = -1, bestD = Math.hypot(sx - tx, sz - tz) - CELL; // harus lebih dekat dari posisi sekarang
+    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [1, -1], [-1, 1], [-1, -1]];
+    while (head < tail) {
+      const cur = queue[head++];
+      const ci = cur % C, cj = (cur / C) | 0;
+      if (cur !== start) {
+        const d = distTo(cur);
+        if (d < bestD) { bestD = d; best = cur; }
+      }
+      for (const [di, dj] of dirs) {
+        const ni = ci + di, nj = cj + dj;
+        if (!this.free(ni, nj)) continue;
+        if (di && dj && (!this.free(ci + di, cj) || !this.free(ci, cj + dj))) continue;
+        const n = nj * C + ni;
+        if (seen[n]) continue;
+        seen[n] = 1;
+        queue[tail++] = n;
+      }
+    }
+    if (best < 0) return null;
+    const bx = ((best % C) + 0.5) * CELL, bz = (((best / C) | 0) + 0.5) * CELL;
+    const path = this.find(sx, sz, bx, bz);
+    return path ? { path, x: bx, z: bz, exact: false } : null;
+  }
+
   /** Jalur dari (sx,sz) ke (tx,tz) sebagai daftar titik, atau null bila tidak terjangkau. */
   find(sx, sz, tx, tz, maxIter = 80000) {
     const [si, sj] = this.cellOf(sx, sz);

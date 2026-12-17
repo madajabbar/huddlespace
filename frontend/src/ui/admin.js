@@ -11,7 +11,7 @@ const ACTION_LABEL = {
   record_start: '⏺️ Mulai merekam',
   record_stop: '⏹ Berhenti merekam',
   set_desk_grid: '🗺️ Ubah jumlah meja',
-  claim_desk: '🪑 Claim meja',
+  claim_desk: '💺 Claim meja',
   release_desk: '↩️ Lepas claim',
 };
 
