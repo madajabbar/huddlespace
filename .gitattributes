@@ -1,0 +1,5 @@
+# Docker/compose tetap LF walau di-checkout di Windows; skrip batch tetap CRLF.
+Dockerfile text eol=lf
+*.yml text eol=lf
+.dockerignore text eol=lf
+*.bat text eol=crlf
