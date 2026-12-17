@@ -2,12 +2,14 @@
 // jaringan, dan sinkron UI (space, chat, orang, claim meja, minimap), plus
 // Tahap 2: suara/video/berbagi layar/rekam per space, kunci ruangan + ketuk,
 // kendaraan, duduk, gerakan, dan foto wajah.
+// Tahap 3: loncat & double jump, boxing di arena, toa pengumuman, dan game di
+// Sudut Game (Duel Refleks + Ular Tangga).
 import * as THREE from 'three';
 import { KIND_LABEL } from './util.js';
 import { api } from './api.js';
 import { Net } from './net.js';
 import { Controls } from './controls.js';
-import { moveWithCollision, NavGrid, inRect } from './collision.js';
+import { moveWithCollision, blockedAt, NavGrid, inRect } from './collision.js';
 import { Office } from './scene/office.js';
 import { Avatar } from './scene/avatar.js';
 import { Vehicles } from './scene/vehicles.js';
@@ -18,6 +20,8 @@ import { Panel } from './ui/panel.js';
 import { Minimap } from './ui/minimap.js';
 import { Toolbar } from './ui/toolbar.js';
 import { MediaUi } from './ui/mediaUi.js';
+import { ToaUi } from './ui/toaUi.js';
+import { GamesUi } from './ui/gamesUi.js';
 import { openAvatarEditor } from './ui/avatarEditor.js';
 import { openAdmin } from './ui/admin.js';
 import { h } from './util.js';
@@ -27,6 +31,8 @@ const KNOCK_UI_RANGE = 1.4;
 const ROOM_KNOCK_RANGE = 1.8; // server: 2,0 m
 const MOUNT_RANGE = 1.5; // server: 1,6 m
 const SIT_RANGE = 1.2; // server: 1,3 m
+const PUNCH_MSG_GAP = 0.32; // detik; server punya cooldown 400 ms
+const TOA_COOLDOWN_UI = 60; // detik (sama dengan server)
 
 const photoUrl = (name) => (name ? `/api/photos/${encodeURIComponent(name)}` : null);
 const rectDist = (r, x, z) => Math.hypot(Math.max(r.x - x, 0, x - (r.x + r.w)), Math.max(r.z - z, 0, z - (r.z + r.d)));
@@ -63,6 +69,27 @@ export class Game {
     this.clock = new THREE.Clock();
     this.peopleDirty = true;
     this.mediaDirty = true;
+    // ---- Tahap 3 ----
+    // Loncat/double jump: "ground" (tidak loncat), "air" (loncat pertama),
+    // "high" (double jump, meja bisa dilewati).
+    this.jumpState = 'ground';
+    this.jumpEndsAt = 0;
+    this.airSolids = null;
+    this.fighters = new Map(); // id → { id, hp, blocking, ko, wins }
+    this.boxing = false; // kamu sedang di arena
+    this.blocking = false;
+    this.lastPunchAt = 0;
+    this.blockSent = false;
+    this.toa = null; // ToaView dari server
+    this.toaConn = null; // { peer, pc, polite, makingOffer, ignoreOffer }
+    this.toaConns = new Map(); // pengumum → koneksi ke tiap pendengar
+    this.toaSenders = new Map();
+    this.toaBlocked = false;
+    this.toaEndAt = 0;
+    this.toaLastAt = -Infinity;
+    this.games = { zone: null, sessions: [], mine: null };
+    this.pendingGames = null;
+    this.lastUiKey = '';
 
     this.buildDom(root);
     this.buildScene();
@@ -94,12 +121,22 @@ export class Game {
       onSend: (text) => this.net.send({ t: 'chat', text }),
       onToggle: () => setTimeout(() => this.resize(), 260),
       focusScene: () => this.focusScene(),
+      onGames: () => this.openGames(),
     });
     this.minimap = new Minimap(this.stage, { onClick: (x, z) => this.walkTo(x, z) });
     this.mediaUi = new MediaUi(this.stage, {
       onStopShare: () => this.toggleShare(),
       onStopRecord: () => this.stopRecording(true),
       onResumeAudio: () => this.media.resumeAudio(),
+      focusScene: () => this.focusScene(),
+    });
+    this.toaUi = new ToaUi(this.stage, {
+      onStop: () => this.stopToa(),
+      onAdminStop: () => { if (this.toa) this.net.send({ t: 'toa_stop', id: this.toa.id }); },
+      onActivateAudio: () => this.resumeToaAudio(),
+    });
+    this.gamesUi = new GamesUi(this.stage, {
+      onAction: (act, ...args) => this.gameAction(act, ...args),
       focusScene: () => this.focusScene(),
     });
 
@@ -112,12 +149,23 @@ export class Game {
       h('div', { class: 'k shift', 'data-shift': '' }, 'SHIFT · lari'));
     this.stage.append(h('div', { class: 'hud hud-bl' }, this.joyEl, h('div', {}, this.keysEl, h('div', { class: 'hint' }, 'Drag = putar · Scroll = zoom · Klik lantai = jalan · E = duduk/naik'))));
 
+    // Arena boxing: klik kiri = pukul, tahan klik kanan = tangkis (J/K di keyboard).
+    this.stage.addEventListener('pointerdown', (e) => this.onStagePointer(e, true));
+    this.stage.addEventListener('pointerup', (e) => this.onStagePointer(e, false));
+    this.stage.addEventListener('pointercancel', (e) => this.onStagePointer(e, false));
+    this.canvas.addEventListener('contextmenu', (e) => { if (this.boxing) e.preventDefault(); });
+    // Klik pertama membuka suara toa bila browser memblokir autoplay.
+    this.stage.addEventListener('pointerdown', (e) => {
+      if (e.button === 0 && this.toa && this.toaBlocked) this.resumeToaAudio();
+    });
+
     this.controls = new Controls({
       canvas: this.canvas,
       joystick: this.joyEl,
       keysEl: this.keysEl,
       onClick: (cx, cy) => this.onCanvasClick(cx, cy),
       onShortcut: (code) => this.onShortcut(code),
+      onShortcutUp: (code) => { if ((code === 'KeyK' || code === '*') && this.blocking) this.setBlock(false); },
       onManualMove: () => this.cancelPath(),
     });
   }
@@ -146,6 +194,8 @@ export class Game {
         dance: () => this.toggleDance(),
         status: (s) => this.net.send({ t: 'status', status: s }),
         avatar: () => this.openAvatar(),
+        toa: () => this.openToa(),
+        games: () => this.openGames(),
         admin: () => openAdmin({
           world: this.world,
           claims: this.claims,
@@ -213,7 +263,10 @@ export class Game {
     this.office.updateClaims(this.claims, this.me.id);
     this.office.setLocks(this.locks);
     this.minimap.setWorld(world);
+    const jumpable = new Set(world.movement.jumpOver || []);
     this.baseSolids = [...world.walls.map((w) => ({ x: w.x, z: w.z, w: w.w, d: w.d })), ...world.furniture.filter((f) => f.collide).map((f) => ({ x: f.x, z: f.z, w: f.w, d: f.d }))];
+    // Penghalang saat tinggi di udara (double jump): tanpa furnitur yang bisa dilompati.
+    this.baseHard = [...world.walls.map((w) => ({ x: w.x, z: w.z, w: w.w, d: w.d })), ...world.furniture.filter((f) => f.collide && !jumpable.has(f.type)).map((f) => ({ x: f.x, z: f.z, w: f.w, d: f.d }))];
     const { w: W, d: D } = world.bounds;
     const s = this.sun.shadow.camera;
     s.left = -W * 0.62; s.right = W * 0.62; s.top = D * 0.75; s.bottom = -D * 0.75; s.near = 1; s.far = 120;
@@ -265,6 +318,23 @@ export class Game {
       for (const zn of this.world.zones) if (zn.kind === 'desk' && zn.id !== own && rectDist(zn.rect, x, z) > 0) extra.push(zn.rect);
     }
     return extra.length ? this.baseSolids.concat(extra) : this.baseSolids;
+  }
+
+  /** Penghalang saat double jump: hanya dinding keras, kaca, dan pintu terkunci. */
+  highSolids() {
+    const out = (this.baseHard || []).slice();
+    const { x, z } = this.pos;
+    for (const l of this.locks) {
+      const zn = this.zoneById(l.room);
+      if (zn && inRect(zn.rect, x, z)) continue;
+      for (const d of this.world.doors) if (d.room === l.room && rectDist(d.rect, x, z) > 0) out.push(d.rect);
+    }
+    return out;
+  }
+
+  /** Penghalang lokal yang dipakai gerakan: meja boleh dilewati saat "high". */
+  activeSolids() {
+    return this.jumpState === 'high' ? this.highSolids() : this.solids();
   }
 
   moveParams() {
@@ -354,6 +424,9 @@ export class Game {
         this.locks = m.locks || [];
         this.vehicleList = m.vehicles || [];
         this.vehicles.setAll(this.vehicleList);
+        this.fighters = new Map((m.boxing || []).map((f) => [f.id, f]));
+        this.applyBoxing();
+        this.setToa(m.toa || null);
         if (!this.world || JSON.stringify(this.world) !== JSON.stringify(m.world)) this.setWorld(m.world);
         this.office.setLocks(this.locks);
         for (const p of m.players) this.addPlayer(p);
@@ -362,6 +435,11 @@ export class Game {
         this.status = mine.status;
         this.seat = mine.seat || null;
         this.vehicle = mine.vehicle || null;
+        this.jumpState = 'ground';
+        this.airSolids = null;
+        this.blockSent = false;
+        this.blocking = false;
+        this.boxing = false;
         this.camTarget.set(mine.x, 0, mine.z);
         this.office.updateClaims(this.claims, this.me.id);
         this.toolbar.setStatus(this.status);
@@ -375,11 +453,13 @@ export class Game {
       case 'join':
         this.addPlayer(m.player);
         this.panel.addSystem(`${m.player.name} bergabung`);
+        if (this.toa) this.syncToa();
         break;
       case 'leave': {
         const p = this.players.get(m.id);
         if (p) this.panel.addSystem(`${p.name} keluar`);
         this.removePlayer(m.id);
+        if (this.toa) this.syncToa();
         break;
       }
       case 'move': {
@@ -400,10 +480,12 @@ export class Game {
         this.peopleDirty = true;
         this.media.setPeers(this.peers);
         this.updateSpaceUi();
+        if (this.toa) this.syncToa();
         break;
       }
       case 'rtc':
-        this.media.onSignal(m.from, m.data);
+        if (m.data && m.data.toa) this.onToaSignal(m.from, m.data);
+        else this.media.onSignal(m.from, m.data);
         break;
       case 'media': {
         const p = this.players.get(m.id);
@@ -416,6 +498,12 @@ export class Game {
           // Server menghentikan berbagi layar/rekaman (mis. kamu pindah space).
           if (!m.screen && this.media.screen && !this.pendingShare) this.media.stopShare();
           if (!m.recording && this.recorder && !this.recorderStarting) this.stopRecording(false);
+        }
+        // Pengumum menyalakan/mematikan mic saat toa aktif: status toa ikut berubah.
+        if (this.toa && m.id === this.toa.id) {
+          this.toa.mic = m.mic;
+          this.toaUi.set(this.toa, { mine: this.toa.id === this.me.id, isAdmin: !!this.me.is_admin, endAt: this.toaEndAt });
+          this.syncToa();
         }
         this.mediaDirty = true;
         this.peopleDirty = true;
@@ -435,6 +523,48 @@ export class Game {
         if (m.id === this.me.id && this.dancing) { this.dancing = false; this.toolbar.setDancing(false); }
         break;
       }
+      case 'jump': {
+        const p = this.players.get(m.id);
+        if (!p) break;
+        if (m.id === this.me.id) {
+          // Server menerima: double jump = ketinggian tinggi (meja bisa dilewati).
+          const n = m.n === 2 ? 2 : 1;
+          this.jumpState = n === 2 ? 'high' : 'air';
+          this.jumpEndsAt = this.now() + (n === 2 ? 0.8 : 0.6);
+          this.airSolids = null;
+        }
+        p.av.jump(m.n, this.now());
+        break;
+      }      case 'boxing': {
+        const prev = this.fighters;
+        this.fighters = new Map(m.fighters.map((f) => [f.id, f]));
+        this.applyBoxing();
+        const was = prev.get(this.me.id);
+        const me = this.fighters.get(this.me.id);
+        if (me && me.ko && !(was && was.ko)) {
+          this.dancing = false;
+          this.toolbar && this.toolbar.setDancing(false);
+          this.setBlock(false);
+        }
+        break;
+      }
+      case 'punch': {
+        const p = this.players.get(m.id);
+        const t = m.target != null ? this.players.get(m.target) : null;
+        const now = this.now();
+        if (m.id === this.me.id) this.lastPunchAt = now;
+        if (p) p.av.punch(now);
+        if (t) t.av.hit(now, m.blocked);
+        // Tangkisan yang ditangkis server lepas (server juga melakukannya).
+        if (m.target === this.me.id && this.blocking) this.setBlock(false);
+        break;
+      }
+      case 'toa':
+        this.setToa(m.toa);
+        break;
+      case 'games':
+        this.onGames(m.zone, m.sessions);
+        break;
       case 'dance': {
         const p = this.players.get(m.id);
         if (p) p.av.dancing = m.on;
@@ -581,12 +711,12 @@ export class Game {
 
   // ---------- Aksi ----------
 
-  onShortcut(code) {
+  onShortcut(code, ev) {
     switch (code) {
       case 'KeyG': this.net.send({ t: 'wave' }); return true;
       case 'KeyZ': this.toggleDance(); return true;
       case 'KeyC': this.doAction('claim'); return true;
-      case 'KeyK': this.doAction('knock'); return true;
+      case 'KeyK': if (this.fighting) { this.setBlock(true); return true; } this.doAction('knock'); return true;
       case 'KeyE': this.interact(); return true;
       case 'KeyQ': this.toolbar && this.toolbar.toggleEmotes(); return true;
       case 'KeyF': this.gesture('backflip'); return true;
@@ -597,7 +727,17 @@ export class Game {
       case 'KeyL': this.toggleLock(); return true;
       case 'KeyM': this.toggleMic(); return true;
       case 'KeyV': this.toggleCam(); return true;
-      case 'Enter': this.panel.focusChat(); return true;
+      case 'Space': this.jump(); return true;
+      case 'KeyT': this.openToa(); return true;
+      case 'KeyJ': if (this.fighting) { this.punch(); return true; } return false;
+      case 'Enter': {
+        // Sedang main: Enter = TEKAN (Duel Refleks) / lempar dadu (Ular Tangga), bukan membuka chat.
+        const sess = this.games && this.games.sessions.find((x) => x.id === this.games.mine);
+        if (sess && sess.kind === 'party' && (sess.phase === 'ready' || sess.phase === 'go')) { this.gameAction('react'); return true; }
+        if (sess && sess.kind === 'board' && sess.phase === 'playing' && sess.turn === this.me.id) { this.gameAction('roll'); return true; }
+        this.panel.focusChat();
+        return true;
+      }
       case 'Escape': this.toolbar && this.toolbar.closeMenus(); this.cancelPath(); return true;
       default: return false;
     }
@@ -624,9 +764,388 @@ export class Game {
     this.net.send({ t: 'gesture', kind });
   }
 
-  /** E: berdiri / turun / duduk di kursi terdekat / naik kendaraan terdekat. */
-  interact() {
+  // ---------- Tahap 3: loncat ----------
+
+  jump() {
+    if (!this.world || !this.players.has(this.me.id)) return;
     if (this.seat) { this.requestStand(); return; }
+    if (this.jumpState === 'ground') {
+      // Optimistis: animasi langsung jalan; server memvalidasi dan mengirim `jump`.
+      this.jumpState = 'air';
+      this.jumpEndsAt = this.now() + 0.6;
+      this.players.get(this.me.id)?.av.jump(1, this.now());
+      this.net.send({ t: 'jump', n: 1 });
+    } else if (this.jumpState === 'air') {
+      this.jumpState = 'high';
+      this.jumpEndsAt = this.now() + 0.8;
+      this.airSolids = null;
+      this.players.get(this.me.id)?.av.jump(2, this.now());
+      this.net.send({ t: 'jump', n: 2 });
+    }
+  }
+
+  /** Kedalaman angkat avatar (0 di darat) untuk avatar lokal. */
+  localJumpDepth(now) {
+    const j = this.players.get(this.me.id)?.av.jumpState;
+    return j ? j.peak : 0;
+  }
+
+  setJumpState(state) {
+    this.jumpState = state;
+    this.players.get(this.me.id)?.av.syncJump(state);
+    if (state === 'ground') this.airSolids = null;
+  }
+  /** Mendarat: bila di posisi terlarang (di atas meja / meja tertutup orang lain), cari titik bebas terdekat. */
+  land() {
+    const prevState = this.jumpState;
+    if (prevState === 'ground') return;
+    this.jumpState = 'ground';
+    this.players.get(this.me.id)?.av.syncJump('ground');
+    this.airSolids = null;
+    const { x, z } = this.pos;
+    if (!this.landingBad(x, z)) return;
+    const p = this.nearestLanding(x, z);
+    if (p) {
+      this.snapPlayer(this.players.get(this.me.id), p[0], p[1], this.ry);
+      this.lastJumpLand = true;
+    }
+  }
+
+  /** Titik ini tidak boleh jadi tempat mendarat: di dalam benda padat atau meja tertutup orang lain. */
+  landingBad(x, z) {
+    const mp = this.moveParams();
+    if (blockedAt(this.baseSolids, x, z, mp.radius - 0.05, this.world.bounds)) return true;
+    return this.claims.some((c) => {
+      if (!c.closed || c.owner === this.me.id) return false;
+      const zn = this.zoneById(c.desk);
+      return !!zn && inRect(zn.rect, x, z);
+    });
+  }
+
+  /** Titik bebas terdekat yang bisa dicapai lurus dengan ketinggian saat ini. */
+  nearestLanding(x, z) {
+    const mp = this.moveParams();
+    const rad = mp.radius;
+    const bounds = this.world.bounds;
+    const doors = this.locks
+      .filter((l) => { const zn = this.zoneById(l.room); return zn && !inRect(zn.rect, x, z); })
+      .flatMap((l) => this.world.doors.filter((d) => d.room === l.room).map((d) => d.rect));
+    for (let r = 0.15; r <= 6; r += 0.15) {
+      const n = Math.max(12, Math.ceil(r * 12));
+      for (let i = 0; i < n; i++) {
+        const a = (i / n) * Math.PI * 2;
+        const cx = x + r * Math.cos(a), cz = z + r * Math.sin(a);
+        if (blockedAt(this.baseSolids, cx, cz, rad - 0.05, bounds)) continue;
+        if (blockedAt(doors, cx, cz, rad - 0.05, bounds)) continue;
+        if (this.landingBad(cx, cz)) continue;
+        return [cx, cz];
+      }
+    }
+    return null;
+  }
+
+  // ---------- Tahap 3: boxing ----------
+
+  get fighting() {
+    return this.boxing && this.jumpState === 'ground';
+  }
+
+  /** kamu ada di arena? */
+  inArena() {
+    const z = this.zoneAt(this.pos.x, this.pos.z);
+    return !!(z && z.arena);
+  }
+
+  applyBoxing() {
+    const myId = this.me.id;
+    const prev = this.boxing;
+    this.boxing = this.inArena();
+    for (const p of this.players.values()) {
+      const f = this.fighters.get(p.id) || null;
+      p.av.setBoxing(f);
+    }
+    const me = this.players.get(myId);
+    if (me) me.boxing = this.fighters.get(myId) || null;
+    const mine = this.fighters.get(myId);
+    if (!prev && this.boxing) this.hud.toast('🥊 Masuk arena! Klik kiri / J = pukul, tahan klik kanan / K = tangkis.');
+    if (prev && !this.boxing) {
+      if (this.hud) this.hud.toast('Keluar arena — HP pulih, mode boxing mati.');
+    }
+    if (mine && mine.ko && this.blocking) this.setBlock(false);
+    this.setPointerStates();
+    // Indikator arena di toolbar.
+    if (this.toolbar) this.toolbar.setBoxing(this.boxing);
+  }
+
+  /** State pointer aktif (punch hover) + blok. */
+  setPointerStates() {
+    const on = this.boxing;
+    if (this.canvas) this.canvas.classList.toggle('boxing', on);
+    if (!on && this.blocking) this.setBlock(false);
+  }
+
+  punch() {
+    if (!this.boxing) return;
+    const now = this.now();
+    if (now - this.lastPunchAt < PUNCH_MSG_GAP) return;
+    if (this.fighters.get(this.me.id)?.ko) return;
+    this.lastPunchAt = now;
+    this.players.get(this.me.id)?.av.punch(now);
+    this.net.send({ t: 'punch', ry: this.ry });
+  }
+
+  setBlock(on) {
+    if (!this.boxing) return;
+    if (on && this.fighters.get(this.me.id)?.ko) return;
+    if (this.blocking === on) return;
+    this.blocking = on;
+    this.players.get(this.me.id)?.av.block(on);
+    this.net.send({ t: 'block', on });
+    this.stage.classList.toggle('blocking', on);
+  }
+  onStagePointer(e, down) {
+    if (!this.boxing) return;
+    if (e.target && e.target.closest && e.target.closest('.panel, .toolbar, .toa, .game-panel, .modal-wrap, button, input, .toast')) return;
+    if (e.button === 0) {
+      if (!down) return;
+      if (e.target === this.canvas || (e.target.closest && e.target.closest('.stage'))) {
+        this.punch();
+        // Pukulan lewat klik jangan memicu klik-lantai.
+        if (this._clickLock !== undefined) this._clickLock = true;
+      }
+    } else if (e.button === 2) {
+      e.preventDefault();
+      this.setBlock(down);
+    }
+  }
+
+  // ---------- Tahap 3: toa ----------
+
+  openToa() {
+    if (this.toa) {
+      if (this.toa.id === this.me.id) { this.hud.toast('Toa-mu masih menyala — tekan 🤙 Toa di toolbar lagi untuk berhenti.'); return; }
+      this.hud.toast(`${this.toa.name} sedang memakai toa. Tunggu sampai selesai.`);
+      return;
+    }
+    const now = this.now();
+    const wait = Math.ceil(this.toaLastAt + TOA_COOLDOWN_UI - now);
+    if (wait > 0) { this.hud.toast(`Toa bisa dipakai lagi ${wait} detik lagi.`); return; }
+    this.gamesUi.close();
+    this.toaUi.openCompose((text) => {
+      this.toaLastAt = this.now();
+      this.net.send({ t: 'toa', text });
+    });
+  }
+
+  stopToa() {
+    if (!this.toa) return;
+    this.net.send({ t: 'toa_stop' });
+  }
+
+  /** ToaView dari server (atau null). */
+  setToa(toa) {
+    this.toa = toa || null;
+    if (toa) {
+      this.toaEndAt = this.now() + (toa.secs_left || 0);
+      this.gamesUi.close();
+    } else {
+      // Toa berhenti: tutup semua koneksi audio & banner.
+      this.closeToaConn();
+      this.closeToaConns();
+      this.toaBlocked = false;
+      this.toaUi.set(null);
+      if (this.toolbar) this.toolbar.setToa(false);
+      return;
+    }
+    this.toaUi.set(this.toa, {
+      mine: toa.id === this.me.id,
+      isAdmin: !!this.me.is_admin,
+      endAt: this.toaEndAt,
+    });
+    if (this.toolbar) this.toolbar.setToa(true);
+    this.syncToa();
+  }
+
+  /**
+   * Koneksi audio toa (satu arah, pengumum → semua orang). Pengumum yang
+   * selalu membuat offer ke tiap pendengar yang belum terhubung dengannya lewat
+   * space; pendengar hanya menjawab. Jadi tidak ada tabrakan negosiasi.
+   */
+  syncToa() {
+    const t = this.toa;
+    if (!t || !t.mic || typeof RTCPeerConnection === 'undefined') {
+      this.closeToaConn();
+      this.closeToaConns();
+      return;
+    }
+    if (t.id !== this.me.id) return; // pendengar: menunggu offer dari pengumum
+    const want = new Set([...this.players.keys()].filter((id) => id !== this.me.id && !this.peers.has(id)));
+    for (const id of [...this.toaConns.keys()]) {
+      if (want.has(id)) continue;
+      const c = this.toaConns.get(id);
+      c.pc.onnegotiationneeded = c.pc.onicecandidate = null;
+      try { c.pc.close(); } catch { /* abaikan */ }
+      this.toaConns.delete(id);
+      this.toaSenders.delete(id);
+    }
+    for (const id of want) if (!this.toaConns.has(id)) this.openToaOfferer(id);
+    this.syncToaSenders();
+  }
+
+  /** Pengumum: mic berganti → perbarui track yang dikirim ke tiap pendengar. */
+  syncToaSenders() {
+    for (const [peer, conn] of this.toaConns) {
+      const sender = this.toaSenders.get(peer);
+      if (sender) sender.replaceTrack(this.media.mic || null).catch(() => {});
+      else if (this.media.mic) {
+        try { this.toaSenders.set(peer, conn.pc.addTrack(this.media.mic, this.toaCarrier())); } catch { /* abaikan */ }
+      }
+    }
+  }
+
+  toaCarrier() {
+    if (!this._toaCarrier) this._toaCarrier = new MediaStream();
+    return this._toaCarrier;
+  }
+
+  playToaAudio(stream) {
+    let el = this.toaEl;
+    if (!el) {
+      el = document.createElement('audio');
+      el.autoplay = true;
+      el.dataset.toa = '1';
+      document.body.append(el);
+      this.toaEl = el;
+    }
+    el.srcObject = stream;
+    el.play().catch(() => {
+      this.toaBlocked = true;
+      this.toaUi.set(this.toa, { mine: this.toa && this.toa.id === this.me.id, isAdmin: !!this.me.is_admin, endAt: this.toaEndAt, blocked: true });
+    });
+    this.toaBlocked = false;
+  }
+
+  async resumeToaAudio() {
+    this.toaBlocked = false;
+    this.toaUi.set(this.toa, { mine: this.toa && this.toa.id === this.me.id, isAdmin: !!this.me.is_admin, endAt: this.toaEndAt });
+    if (this.toaEl) {
+      try { await this.toaEl.play(); } catch { this.toaBlocked = true; }
+    }
+  }
+
+  closeToaConn() {
+    const c = this.toaConn;
+    if (!c) return;
+    c.pc.onnegotiationneeded = c.pc.onicecandidate = c.pc.ontrack = c.pc.onconnectionstatechange = null;
+    try { c.pc.close(); } catch { /* abaikan */ }
+    this.toaConn = null;
+    this.toaSenders.delete(c.peer);
+    if (this.toaEl) { this.toaEl.srcObject = null; }
+  }
+
+  teardownToa() {
+    this.closeToaConn();
+    this.closeToaConns();
+    this.toaBlocked = false;
+    this.toaUi.set(null);
+  }
+
+  async onToaSignal(from, data) {
+    const t = this.toa;
+    if (!t || from === this.me.id || typeof RTCPeerConnection === 'undefined') return;
+    if (t.id === this.me.id) {
+      // Pengumum: jawaban / ICE dari pendengar.
+      const conn = this.toaConns.get(from);
+      if (!conn) return;
+      try {
+        if (data.description && data.description.type === 'answer') await conn.pc.setRemoteDescription(data.description);
+        else if (data.candidate) await conn.pc.addIceCandidate(data.candidate).catch(() => {});
+      } catch (e) { console.warn('toa sinyal', e); }
+      return;
+    }
+    // Pendengar: hanya dari pengumum yang sedang aktif.
+    if (from !== t.id) return;
+    try {
+      if (data.description && data.description.type === 'offer') {
+        if (!this.toaConn || this.toaConn.peer !== from) {
+          this.closeToaConn();
+          const pc = new RTCPeerConnection({ iceServers: this.media.iceServers });
+          pc.onicecandidate = ({ candidate }) => { if (candidate) this.net.send({ t: 'rtc', to: from, data: { toa: true, candidate } }); };
+          pc.ontrack = (e) => {
+            if (e.track.kind !== 'audio') return;
+            this.playToaAudio(e.streams[0] || new MediaStream([e.track]));
+          };
+          this.toaConn = { peer: from, pc };
+        }
+        const pc = this.toaConn.pc;
+        await pc.setRemoteDescription(data.description);
+        await pc.setLocalDescription();
+        this.net.send({ t: 'rtc', to: from, data: { toa: true, description: pc.localDescription } });
+      } else if (data.candidate && this.toaConn) {
+        await this.toaConn.pc.addIceCandidate(data.candidate).catch(() => {});
+      }
+    } catch (e) { console.warn('toa sinyal', e); }
+  }
+
+  /** Pengumum membuat koneksi (offer) ke satu pendengar. */
+  openToaOfferer(peer) {
+    const pc = new RTCPeerConnection({ iceServers: this.media.iceServers });
+    const conn = { peer, pc };
+    pc.onnegotiationneeded = async () => {
+      try {
+        await pc.setLocalDescription();
+        this.net.send({ t: 'rtc', to: peer, data: { toa: true, description: pc.localDescription } });
+      } catch (e) { console.warn('toa negosiasi', e); }
+    };
+    pc.onicecandidate = ({ candidate }) => { if (candidate) this.net.send({ t: 'rtc', to: peer, data: { toa: true, candidate } }); };
+    this.toaConns.set(peer, conn);
+    if (this.media.mic) {
+      try { this.toaSenders.set(peer, pc.addTrack(this.media.mic, this.toaCarrier())); } catch { /* abaikan */ }
+    }
+    return conn;
+  }
+
+  closeToaConns() {
+    for (const c of this.toaConns.values()) {
+      c.pc.onnegotiationneeded = c.pc.onicecandidate = c.pc.ontrack = c.pc.onconnectionstatechange = null;
+      try { c.pc.close(); } catch { /* abaikan */ }
+      this.toaSenders.delete(c.peer);
+    }
+    this.toaConns.clear();
+  }
+
+  // ---------- Tahap 3: game ----------
+
+  openGames() {
+    this.gamesUi.toggle({ ...this.games, me: this.me.id, isAdmin: this.me.is_admin });
+    this.focusScene();
+  }
+
+  gameAction(act, ...args) {
+    switch (act) {
+      case 'create': this.net.send({ t: 'game_create', kind: args[0] }); break;
+      case 'join': this.net.send({ t: 'game_join', session: args[0] }); break;
+      case 'leave': this.net.send({ t: 'game_leave' }); break;
+      case 'start': this.net.send({ t: 'game_start' }); break;
+      case 'roll': this.net.send({ t: 'game_roll' }); break;
+      case 'react': this.net.send({ t: 'game_react' }); break;
+      default: break;
+    }
+    this.focusScene();
+  }
+
+  onGames(zone, sessions) {
+    this.games = { zone, sessions: sessions || [], mine: null };
+    const myId = this.me.id;
+    for (const s of this.games.sessions) {
+      if (s.players.some((p) => p.id === myId)) { this.games.mine = s.id; break; }
+    }
+    this.gamesUi.update({ ...this.games, me: myId, isAdmin: this.me.is_admin });
+    this.gamesDirty = true;
+  }
+
+  /** E: berdiri / turun / duduk di kursi terdekat / naik kendaraan terdekat. */
+  interact() {    if (this.seat) { this.requestStand(); return; }
     if (this.vehicle) { this.net.send({ t: 'dismount' }); return; }
     const t = this.nearestInteractable();
     if (!t) { this.hud.toast('Tidak ada kursi atau kendaraan di dekatmu (E).'); return; }
@@ -704,9 +1223,21 @@ export class Game {
     if (!this.world) return [];
     const out = [];
     const { x, z: pz } = this.pos;
-    if (this.vehicle) return [{ kind: 'driving', vehicle: this.vehicleKind(this.vehicle) }];
+    // Kotak HP boxing saat di arena.
+    const f = this.fighters.get(this.me.id);
+    if (f) out.push({ kind: 'boxing', hp: f.hp, wins: f.wins, ko: f.ko, arenaName: (this.zoneAt(x, pz) || {}).name || 'Arena Boxing' });
+    for (const s of this.games.sessions) {
+      if (!s.players.some((p) => p.id === this.me.id)) continue;
+      out.push({ kind: 'games', sid: s.id, phase: s.phase, turn: s.turn === this.me.id, kindGame: s.kind });
+      break;
+    }
+    if (this.vehicle) return [{ kind: 'driving', vehicle: this.vehicleKind(this.vehicle) }, ...out];
     if (this.seat) out.push({ kind: 'seated' });
     const z = this.zoneAt(x, pz);
+    if (z && z.games && this.games.zone !== z.id) {
+      // Di Sudut Game tapi daftar sesi belum datang (mis. baru reconnect).
+      out.push({ kind: 'games', sid: null });
+    }
     if (z && z.kind === 'desk') {
       const c = this.claimOf(z.id);
       if (!c) out.push({ kind: 'free', zoneName: z.name, desk: z.id });
@@ -765,6 +1296,7 @@ export class Game {
         break;
       }
       case 'interact': this.interact(); break;
+      case 'games': this.openGames(); break;
       default: break;
     }
     this.focusScene();
@@ -929,6 +1461,8 @@ export class Game {
   // ---------- Klik-untuk-jalan ----------
 
   onCanvasClick(cx, cy) {
+    // Di arena boxing, klik kiri = pukul, bukan klik-untuk-jalan.
+    if (this.boxing) return;
     const rect = this.canvas.getBoundingClientRect();
     const ndc = new THREE.Vector2(((cx - rect.left) / rect.width) * 2 - 1, -((cy - rect.top) / rect.height) * 2 + 1);
     const ray = new THREE.Raycaster();
@@ -975,13 +1509,15 @@ export class Game {
     }
     const mp = this.moveParams();
     let dx = 0, dz = 0, speed = 0;
-    if (inp.active) {
+    // KO di arena: tidak bisa bergerak sampai bangun.
+    const ko = this.fighters.get(this.me.id)?.ko;
+    if (!ko && inp.active) {
       const [wx, wz] = this.controls.toWorld(inp.x, inp.y);
       speed = (inp.run ? mp.run : mp.walk) * Math.min(1, Math.hypot(inp.x, inp.y));
       const len = Math.hypot(wx, wz) || 1;
       dx = (wx / len) * speed * dt;
       dz = (wz / len) * speed * dt;
-    } else if (this.path && this.path.length) {
+    } else if (!ko && this.path && this.path.length) {
       const [tx, tz] = this.path[0];
       const ddx = tx - this.pos.x, ddz = tz - this.pos.z;
       const dist = Math.hypot(ddx, ddz);
@@ -997,7 +1533,8 @@ export class Game {
     }
     let moved = 0;
     if (dx || dz) {
-      const [nx, nz] = moveWithCollision(this.pos.x, this.pos.z, dx, dz, mp.radius, this.solids(), this.world.bounds);
+      const solids = this.activeSolids();
+      const [nx, nz] = moveWithCollision(this.pos.x, this.pos.z, dx, dz, mp.radius, solids, this.world.bounds);
       moved = Math.hypot(nx - this.pos.x, nz - this.pos.z);
       if (moved > 1e-4) this.ry = lerpAngle(this.ry, Math.atan2(-(nx - this.pos.x), -(nz - this.pos.z)), Math.min(1, dt * (this.vehicle ? 8 : 14)));
       this.pos.x = nx;
@@ -1007,7 +1544,17 @@ export class Game {
         if (moved < Math.hypot(dx, dz) * 0.2) this.stuckTime += dt; else this.stuckTime = 0;
         if (this.stuckTime > 0.25) this.cancelPath();
       }
+    } else if (this.jumpState !== 'ground') {
+      // Di udara tanpa input: tetap manusiawi (berhenti).
+      moved = 0;
     }
+    // Loncat selesai (durasinya) → mendarat. Dipanggil juga oleh Pong/notice
+    // server lewat jumpEndsAt yang diatur saat pesan `jump` diterima.
+    if (this.jumpState !== 'ground' && this.now() >= this.jumpEndsAt) {
+      this.land();
+    }
+    // Kenaikan ketinggian saat double jump mengubah zona → perbarui arena/boxing.
+    if (this.boxing !== this.inArena()) this.applyBoxing();
     const curSpeed = dt > 0 ? moved / dt : 0;
     if (curSpeed > 0.15 && this.dancing) { this.dancing = false; this.toolbar.setDancing(false); }
     return curSpeed;
@@ -1079,8 +1626,17 @@ export class Game {
       }
       if (!this.lastUi || now - this.lastUi > 0.1) {
         this.lastUi = now;
-        this.minimap.draw({ players: this.players, myId: this.me.id, claims: this.claims, peers: this.peers, locks: this.locks, vehicles: this.vehicleList });
+        this.minimap.draw({ players: this.players, myId: this.me.id, claims: this.claims, peers: this.peers, locks: this.locks, vehicles: this.vehicleList, fighters: this.fighters });
         this.hud.setAction(this.actionContext());
+      }
+      // Game UI butuh pembaruan lebih rapat (hitungan mundur, giliran).
+      if (this.gamesUi.open && (!this.lastGamesUi || now - this.lastGamesUi > 0.25)) {
+        this.lastGamesUi = now;
+        this.gamesUi.update({ ...this.games, me: this.me.id, isAdmin: this.me.is_admin });
+      }
+      if (this.toa && (!this.lastToaUi || now - this.lastToaUi > 0.25)) {
+        this.lastToaUi = now;
+        this.toaUi.tick(now);
       }
       if (this.mediaDirty || !this.lastMediaUi || now - this.lastMediaUi > 0.5) {
         this.mediaDirty = false;

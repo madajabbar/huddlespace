@@ -31,7 +31,18 @@ impl Hub {
     ) -> Outbox {
         // Hanya ke peer yang sedang terhubung. Sinyal terlambat setelah koneksi
         // putus dibuang diam-diam (klien sudah menutup koneksinya).
-        if to == id || !self.peers(id).contains(&to) {
+        if to == id || !self.players.contains_key(&to) {
+            return vec![];
+        }
+        // Toa: selama toa aktif, pengumum ↔ siapa pun boleh bersinyal, khusus
+        // koneksi toa (ditandai `toa: true`, hanya membawa audio pengumum).
+        let is_toa = data.get("toa").and_then(|v| v.as_bool()) == Some(true);
+        let allowed = if is_toa {
+            self.toa_holder().is_some_and(|h| h == id || h == to)
+        } else {
+            self.peers(id).contains(&to)
+        };
+        if !allowed {
             return vec![];
         }
         vec![(to, ServerMsg::Rtc { from: id, data })]
@@ -59,7 +70,12 @@ impl Hub {
         }
         p.mic = mic;
         p.cam = cam;
-        self.media_msg(id)
+        let mut out = self.media_msg(id);
+        // Pengumum menyalakan/mematikan mic saat toa aktif: status toa.mic ikut berubah.
+        if self.toa_holder() == Some(id) {
+            out.extend(self.toa_msg(Instant::now()));
+        }
+        out
     }
 
     /// Siapa (selain dia) yang sedang berbagi layar di space pemain ini.

@@ -113,3 +113,38 @@ Kerjakan berurutan, tiap tahap selesai dan terverifikasi sebelum lanjut:
 Di akhir tiap tahap, tulis/update `LAPORAN.md` di folder proyek: apa yang selesai, cara menjalankannya, hasil tes (perintah + ringkasan hasil), keputusan yang kamu ambil sendiri, dan checklist manual untuk Mada (termasuk hal yang hanya bisa diverifikasi dengan dua browser/orang, mis. suara, share screen, dan record). Jujur soal yang belum terverifikasi — jangan mengklaim beres untuk yang belum kamu buktikan.
 
 Kalau ada keputusan kecil yang tidak ditentukan brief ini, ambil pilihan paling masuk akal untuk grup kantor kecil dan catat di laporan; jangan berhenti menunggu. Keputusan besar yang mengubah model space, stack, atau cakupan fitur: berhenti dan tanyakan ke Mada.
+
+## Tambahan Mada 17 Des 2026 siang — Tahap 3+4 digabung, boxing, Docker, auth email
+
+Mada memutuskan Tahap 3 dan Tahap 4 dikerjakan sekalian dalam satu sesi. Uji lokal dulu di laptop Mada; setelah beres baru dipindah ke laptop kantor dan di sana dijalankan pakai Docker.
+
+### Boxing (masuk Tahap 3)
+
+- Area khusus boxing (ring/arena kecil, mis. di dekat Sudut Game atau Ruang Santai): hanya di dalam arena ini avatar bisa pukul-pukulan; di luar arena tidak ada serangan sama sekali.
+- Masuk arena = mode boxing aktif (indikator jelas di UI). Tombol pukul (mis. klik kiri / J) dan blok/tangkis (mis. K atau tahan klik kanan); animasi pukulan terlihat orang lain, kena = avatar lawan terdorong/terpental ringan + efek bintang, ada bar HP sederhana; HP habis = KO jatuh sebentar lalu bangun dengan HP penuh (atau ronde selesai + skor).
+- Server memvalidasi: hanya peserta di arena yang bisa memukul/kena, jarak dan cooldown pukulan masuk akal, HP/skor state server. Penonton di luar ring bisa menonton tapi tidak kena.
+- Skor kemenangan sederhana per sesi (tidak perlu leaderboard permanen). Keluar arena = HP pulih, mode boxing mati.
+
+### Auth email: OTP daftar + reset password via Resend (masuk Tahap 4)
+
+- Registrasi meminta email selain username/password + kode undangan. Setelah daftar, kirim OTP 6 digit ke email lewat Resend; akun aktif setelah OTP benar. OTP kedaluwarsa ±10 menit, maks percobaan terbatas, tombol kirim ulang dengan cooldown.
+- Lupa password: masukkan email → kirim tautan/OTP reset via Resend → set password baru. Token reset sekali pakai, kedaluwarsa singkat, tidak membocorkan apakah email terdaftar.
+- Konfigurasi lewat .env: RESEND_API_KEY, RESEND_FROM (alamat pengirim terverifikasi di Resend). Tanpa API key (mode lokal/dev), email tidak dikirim sungguhan: OTP/tautan dicatat ke log server saja supaya tetap bisa diuji lokal, dan UI memberi tahu mode dev. Jangan pernah menaruh API key asli di repo; .env.example hanya placeholder.
+- Migrasi database aditif (kolom email, status verifikasi, tabel OTP/token), backup SQLite sebelum migrasi. Akun lama tanpa email tetap bisa login; diminta melengkapi email saat login berikutnya (atau lewat panel profil) supaya bisa reset password.
+- Rate limit endpoint OTP/reset per email dan per IP sederhana di server.
+
+### Deploy Docker laptop kantor (Tahap 4)
+
+- Dockerfile multi-stage: build frontend + backend Rust, image runtime ramping, satu container menjalankan server (frontend tersaji dari backend seperti sekarang). docker-compose.yml dengan volume untuk data/ (SQLite + foto), .env untuk konfigurasi (kode undangan, Resend, STUN/TURN), restart: unless-stopped, healthcheck.
+- HTTPS tetap wajib supaya mic/kamera/share bisa nyala dari laptop teman: sediakan jalur TLS lokal yang praktis di Docker (mis. reverse proxy Caddy dengan sertifikat internal, atau TLS langsung di server dengan sertifikat self-signed yang dibuatkan skrip), plus README langkah mempercayai sertifikat di laptop teman (Windows/macOS) dan membuka firewall.
+- README deploy lengkap: prasyarat Docker di laptop kantor, cara build/jalan/stop/update, backup data, ganti kode undangan, isi RESEND_API_KEY, alamat yang dibagikan ke teman, troubleshooting (mic tidak nyala = hampir pasti bukan HTTPS).
+- start.bat tetap disediakan untuk jalan tanpa Docker di Windows.
+- Uji lokal dulu: docker compose up di laptop Mada harus jalan dan bisa dibuka; kalau Docker tidak tersedia di laptop uji, verifikasi sejauh mungkin (build image bila bisa) dan catat jujur di laporan apa yang belum terverifikasi.
+
+Urutan kerja sesi ini: Tahap 3 (game party + papan + boxing) lalu Tahap 4 (auth email Resend/OTP + Docker + TLS + README), berhenti di akhir Tahap 4, update LAPORAN.md, jangan push tanpa perintah Mada.
+
+### Loncat, double jump, dan toa pengumuman (tambahan Mada 17 Des 2026, masuk Tahap 3)
+
+- **Loncat:** tombol Spasi, avatar melompat sekali dengan animasi, terlihat orang lain, tidak terpicu saat mengetik chat/form.
+- **Double jump:** tekan Spasi lagi di udara untuk lompat kedua yang lebih tinggi; double jump bisa **melewati meja, termasuk meja orang lain** (tabrakan meja dilewati saat di udara cukup tinggi, mendarat di sisi lain). Batasannya: dinding, dinding kaca, dan pintu ruangan terkunci tetap tidak bisa dilewati/ditembus; mendarat di dalam personal space meja tertutup milik orang lain tetap ditolak (avatar terdorong keluar ke titik bebas terdekat), jadi privasi meja tertutup tidak bocor. Server memvalidasi ketinggian/posisi lompatan supaya tidak bisa terbang atau menembus ruangan.
+- **Toa pengumuman:** tombol Toa di toolbar (shortcut mis. T) untuk pengumuman ke **seluruh kantor** — ini satu-satunya pengecualian model space, memang untuk pengumuman. Bentuknya: teks pengumuman tampil sebagai banner di layar semua orang (nama pengumum + isi), dan bila mic pengumum menyala, suaranya terdengar semua orang selama toa aktif (maks ±30 detik, ada indikator toa menyala dan tombol berhenti). Cooldown antar pengumuman per pengguna (mis. 60 detik) supaya tidak spam; admin bisa mematikan toa orang lain. Semua pengumuman tercatat di log audit.

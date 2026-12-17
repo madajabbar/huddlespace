@@ -402,6 +402,22 @@ export class Office {
       box(R, wl.w, wl.h, wl.d, WOOD_DARK(), cx, wl.h / 2, cz);
       return;
     }
+    if (wl.style === 'ring') {
+      // Tali ring: tiang sudut kuningan-merah + 3 tali, rendah seperti half wall.
+      const post = mat('#b8323a', { metalness: 0.4, roughness: 0.4 });
+      // Tiang di kedua ujung segmen (bukan dinding pejal: penonton tetap bisa melihat ke dalam).
+      const len = horizontal ? wl.w : wl.d;
+      for (const e of [-1, 1]) {
+        const px = horizontal ? cx + e * (len / 2 - 0.08) : cx;
+        const pz = horizontal ? cz : cz + e * (len / 2 - 0.08);
+        box(R, 0.16, wl.h + 0.1, 0.16, post, px, (wl.h + 0.1) / 2, pz);
+      }
+      for (const y of [0.32, 0.6, 0.86]) {
+        const rope = box(R, horizontal ? wl.w : 0.05, 0.09, horizontal ? 0.05 : wl.d, mat('#e8c27a', { roughness: 0.5 }), cx, y * wl.h * 1.1, cz, { cast: false });
+        rope.receiveShadow = false;
+      }
+      return;
+    }
     if (wl.style === 'glass') {
       const g = new THREE.MeshPhysicalMaterial({ color: '#9fe3e0', transparent: true, opacity: 0.18, roughness: 0.05, metalness: 0, depthWrite: false });
       const m = box(R, wl.w, wl.h, wl.d * 0.4, g, cx, wl.h / 2, cz, { cast: false, receive: false });

@@ -4,6 +4,7 @@ import { h } from '../util.js';
 const ROOM_FILL = {
   'carpet-teal': '#2f6f73', 'carpet-amber': '#a8763a', 'carpet-plum': '#6b4a6e', 'carpet-sage': '#6f8a5e',
   'tile-cream': '#bfae8f', 'wood-stage': '#8a5a3a', 'rug-warm': '#b8553e', 'carpet-neon': '#3a2f63',
+  'ring-canvas': '#7a3f3f',
 };
 
 export class Minimap {
@@ -42,7 +43,7 @@ export class Minimap {
     this.scale = (cssW * dpr) / world.bounds.w;
   }
 
-  draw({ players, myId, claims, peers, locks = [], vehicles = [] }) {
+  draw({ players, myId, claims, peers, locks = [], vehicles = [], fighters = new Map() }) {
     if (!this.world || this.collapsed) return;
     const g = this.canvas.getContext('2d');
     const s = this.scale;
@@ -95,6 +96,18 @@ export class Minimap {
     g.textAlign = 'center';
     g.fillStyle = 'rgba(247,236,217,.75)';
     for (const z of W.zones) if (z.kind === 'room') g.fillText(z.name.replace('Ruang ', ''), (z.rect.x + z.rect.w / 2) * s, (z.rect.z + z.rect.d / 2) * s);
+    // Arena boxing & Sudut Game: tandai kotak kecil di tengah.
+    for (const z of W.zones) {
+      if (!z.arena && !z.games) continue;
+      const cx = (z.rect.x + z.rect.w / 2) * s, cz = (z.rect.z + z.rect.d / 2) * s;
+      g.setLineDash([2 * s / 4, 1.5 * s / 4]);
+      g.strokeStyle = z.arena ? '#ff8a8a' : '#7ef0ff';
+      g.lineWidth = Math.max(1, s * 0.14);
+      g.strokeRect(z.rect.x * s, z.rect.z * s, z.rect.w * s, z.rect.d * s);
+      g.setLineDash([]);
+      g.font = `${Math.round(s * 1.2)}px "Segoe UI Emoji", sans-serif`;
+      g.fillText(z.arena ? '🥊' : '🎮', cx, cz - s * 0.6);
+    }
     // badge kunci di pintu ruangan terkunci
     g.font = `${Math.round(s * 1.5)}px "Segoe UI Emoji", sans-serif`;
     for (const d of W.doors) {
@@ -107,7 +120,8 @@ export class Minimap {
       const r = me ? s * 0.75 : s * 0.55;
       g.beginPath();
       g.arc(p.x * s, p.z * s, r, 0, Math.PI * 2);
-      g.fillStyle = me ? '#7ef0ff' : peers.has(id) ? '#7bd389' : '#f7ecd9';
+      const f = fighters.get(id);
+      g.fillStyle = f && f.ko ? '#6b6b6b' : me ? '#7ef0ff' : peers.has(id) ? '#7bd389' : '#f7ecd9';
       g.fill();
       g.lineWidth = Math.max(1, s * 0.15);
       g.strokeStyle = '#1d1411';

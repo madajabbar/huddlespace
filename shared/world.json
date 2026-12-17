@@ -4,7 +4,7 @@
   "bounds": { "w": 60, "d": 44 },
   "spawn": { "x": 54, "z": 20, "jitter": 1.5 },
   "proximity": { "connect": 3.5, "disconnect": 4.5 },
-  "movement": { "walkSpeed": 3.2, "runSpeed": 6.0, "radius": 0.3, "sendHz": 12, "bikeSpeed": 8.0, "carSpeed": 10.0, "bikeRadius": 0.45, "carRadius": 0.8 },
+  "movement": { "walkSpeed": 3.2, "runSpeed": 6.0, "radius": 0.3, "sendHz": 12, "bikeSpeed": 8.0, "carSpeed": 10.0, "bikeRadius": 0.45, "carRadius": 0.8, "jumpOver": ["desk", "meeting-table", "coffee-table", "round-table", "game-table"] },
   "statuses": ["available", "busy", "dnd"],
   "emotes": ["👍", "😂", "❤️", "🎉", "👏", "😮", "🤔", "☕", "🔥", "🙏"],
   "outerWalls": [
@@ -22,7 +22,8 @@
     { "id": "pantry", "name": "Pantry", "rect": { "x": 47, "z": 0, "w": 13, "d": 11 }, "style": "wood", "door": { "side": "S", "at": 4, "width": 2 }, "lockable": true, "floor": "tile-cream" },
     { "id": "presentasi", "name": "Area Presentasi", "rect": { "x": 0, "z": 13, "w": 11, "d": 19 }, "style": "none", "door": null, "lockable": false, "floor": "wood-stage" },
     { "id": "lounge", "name": "Lounge", "rect": { "x": 0, "z": 35, "w": 12, "d": 9 }, "style": "none", "door": null, "lockable": false, "floor": "rug-warm" },
-    { "id": "game", "name": "Sudut Game", "rect": { "x": 50, "z": 28, "w": 10, "d": 16 }, "style": "half", "door": { "side": "W", "at": 8, "width": 2.4 }, "lockable": true, "floor": "carpet-neon" }
+    { "id": "game", "name": "Sudut Game", "rect": { "x": 50, "z": 28, "w": 10, "d": 16 }, "style": "half", "door": { "side": "W", "at": 8, "width": 2.4 }, "lockable": true, "floor": "carpet-neon", "games": true },
+    { "id": "boxing", "name": "Arena Boxing", "rect": { "x": 38, "z": 37.5, "w": 9, "d": 6.5 }, "style": "ring", "door": { "side": "N", "at": 4.5, "width": 2 }, "lockable": false, "floor": "ring-canvas", "arena": true }
   ],
   "deskGrid": {
     "origin": { "x": 13, "z": 13.5 },
@@ -120,6 +121,7 @@
     { "type": "neon", "text": "SANTAI", "x": 41, "z": 9.25, "face": "S", "color": "#b6ff9e", "size": 0.55 },
     { "type": "neon", "text": "GAME", "x": 49.75, "z": 32, "face": "W", "color": "#7ef0ff", "size": 0.6 },
     { "type": "neon", "text": "PRESENTASI", "x": 0.1, "z": 28.5, "face": "E", "color": "#ffb36e", "size": 0.5 },
-    { "type": "neon", "text": "LOUNGE", "x": 0.1, "z": 39.5, "face": "E", "color": "#ff9ecf", "size": 0.5 }
+    { "type": "neon", "text": "LOUNGE", "x": 0.1, "z": 39.5, "face": "E", "color": "#ff9ecf", "size": 0.5 },
+    { "type": "neon", "text": "BOXING", "x": 42.5, "z": 37.1, "face": "S", "color": "#ff8a5c", "size": 0.55 }
   ]
 }

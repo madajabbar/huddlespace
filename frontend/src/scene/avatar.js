@@ -1,7 +1,8 @@
 // Avatar chibi: kepala besar, badan kecil, rambut & aksesori bisa diganti.
 // Animasi: jalan, lari, melambai (wave), joget, emote melayang, not musik,
 // pose duduk / naik sepeda / menyetir mobil, gerakan (jempol, tepuk tangan,
-// hormat, selebrasi + confetti, backflip), dan wajah dari foto.
+// hormat, selebrasi + confetti, backflip), wajah dari foto, plus Tahap 3:
+// loncat & double jump, boxing (sarung tinju, pukul, tangkis, kena, KO, bar HP).
 import * as THREE from 'three';
 import { textTexture, emojiTexture, noteTexture } from './textures.js';
 import { STATUS_COLOR } from '../util.js';
@@ -43,7 +44,14 @@ const geo = {
   shadow: new THREE.CircleGeometry(0.42, 24),
   thumb: new THREE.CapsuleGeometry(0.028, 0.07, 4, 8),
   confetti: new THREE.PlaneGeometry(0.06, 0.1),
+  glove: new THREE.SphereGeometry(0.11, 12, 10),
 };
+const GLOVE_MAT = new THREE.MeshStandardMaterial({ color: '#d7263d', roughness: 0.45 });
+/** Lama loncat (detik); sama dengan server (hub/jump.rs). */
+export const JUMP1_SECS = 0.6;
+export const JUMP2_SECS = 0.8;
+const JUMP1_H = 0.65;
+const JUMP2_H = 1.35;
 const CONFETTI_MATS = ['#ff7eb6', '#7ef0ff', '#ffd36e', '#81b29a', '#e07a5f', '#b8a1ff'].map(
   (c) => new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide }),
 );
@@ -80,6 +88,12 @@ export class Avatar {
     this.flags = {};
     this.photoUrl = null;
     this.facePatch = null;
+    this.jumpState = null;
+    this.punchT = -9;
+    this.hitT = -9;
+    this.boxing = null; // { hp, blocking, ko, wins, ... } saat di arena
+    this.hpBar = null;
+    this.stars = [];
     this.setAppearance(data.avatar);
     this.setLabel(data.name, data.status || 'available', data.flags || {});
     if (data.photo) this.setPhoto(data.photo);
@@ -123,6 +137,13 @@ export class Avatar {
       const hand = new THREE.Mesh(geo.hand, skin);
       hand.position.y = -0.36;
       pivot.add(hand);
+      // Sarung tinju (tampil hanya di arena boxing).
+      const glove = new THREE.Mesh(geo.glove, GLOVE_MAT);
+      glove.position.y = -0.38;
+      glove.castShadow = true;
+      glove.visible = !!this.boxing;
+      pivot.add(glove);
+      pivot.userData.glove = glove;
       pivot.rotation.z = s * 0.12;
       B.add(pivot);
       return pivot;
@@ -358,6 +379,84 @@ export class Avatar {
     return !!this.gest;
   }
 
+  // ---------- loncat ----------
+
+  /** n = 1: loncat; n = 2: double jump dari ketinggian saat ini. */
+  jump(n, now) {
+    if (n === 2) {
+      const y0 = this.jumpHeightAt(now);
+      this.jumpState = { n: 2, t0: now, dur: JUMP2_SECS, y0, peak: JUMP2_H };
+    } else {
+      this.jumpState = { n: 1, t0: now, dur: JUMP1_SECS, y0: 0, peak: JUMP1_H };
+    }
+    this.dancing = false;
+  }
+
+  /** Server menolak loncat / mendarat: paksa state loncat kembali ke darat. */
+  syncJump(state) {
+    if (state === 'ground') this.jumpState = null;
+  }
+
+  /** Tahan/lepas tangkisan (pose lengan menutup wajah). */
+  block(on) {
+    if (this.boxing) this.boxing.blocking = !!on;
+  }
+
+  jumpHeightAt(now) {
+    const j = this.jumpState;
+    if (!j) return 0;
+    const k = (now - j.t0) / j.dur;
+    if (k >= 1 || k < 0) return 0;
+    return j.y0 * (1 - k) + j.peak * Math.sin(Math.PI * k);
+  }
+
+  get airborne() {
+    return !!this.jumpState;
+  }
+
+  // ---------- boxing ----------
+
+  /** state: { hp, blocking, ko, wins } saat di arena, atau null di luar arena. */
+  setBoxing(state) {
+    const was = this.boxing;
+    this.boxing = state ? { ...state } : null;
+    for (const a of this.arms) if (a.userData.glove) a.userData.glove.visible = !!state;
+    const key = state ? `${state.hp}|${state.wins}|${state.ko}` : '';
+    if (key === this.hpKey) return;
+    this.hpKey = key;
+    if (this.hpBar) {
+      this.root.remove(this.hpBar);
+      this.hpBar.material.map.dispose();
+      this.hpBar.material.dispose();
+      this.hpBar = null;
+    }
+    if (!state) return;
+    if (was && state.hp < was.hp) this.hitT = performance.now() / 1000;
+    this.hpBar = hpSprite(state);
+    this.root.add(this.hpBar);
+  }
+
+  punch(now) {
+    this.punchT = now;
+    this.punchArm = this.punchArm === 1 ? 0 : 1; // kiri-kanan bergantian
+  }
+
+  /** Kena pukul: kepala tersentak + bintang. */
+  hit(now, blocked) {
+    this.hitT = now;
+    if (!blocked) this.spawnStars(3);
+  }
+
+  spawnStars(n) {
+    for (let i = 0; i < n; i++) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: emojiTexture('⭐'), transparent: true, depthTest: false }));
+      sp.scale.set(0.26, 0.26, 1);
+      sp.renderOrder = 11;
+      this.root.add(sp);
+      this.stars.push({ sp, a: (i / n) * Math.PI * 2, life: 0, dur: 1.1 });
+    }
+  }
+
   spawnConfetti() {
     for (let i = 0; i < 46; i++) {
       const m = new THREE.Mesh(geo.confetti, CONFETTI_MATS[i % CONFETTI_MATS.length]);
@@ -473,8 +572,38 @@ export class Avatar {
     }
 
     if (this.gest) this.applyGesture(now, lift);
+    if (this.boxing) this.applyBoxing(now);
+
+    // Loncat: badan naik, kaki ditekuk.
+    if (this.jumpState) {
+      const y = this.jumpHeightAt(now);
+      if (now - this.jumpState.t0 >= this.jumpState.dur) this.jumpState = null;
+      else {
+        B.position.y += y;
+        lift += y;
+        const tuck = Math.min(1, y / 0.5);
+        for (const l of this.legs) l.rotation.x = 0.9 * tuck;
+        if (this.jumpState.n === 2 && !this.boxing) {
+          L.rotation.set(0, 0, -2.3 * tuck);
+          R.rotation.set(0, 0, 2.3 * tuck);
+        }
+      }
+    }
+
+    // KO: terbaring telentang, bintang berputar di atas kepala.
+    if (this.boxing && this.boxing.ko) {
+      B.rotation.set(1.42, 0, 0);
+      B.position.set(0, 0.16, 0);
+      lift = -0.9;
+      for (const l of this.legs) l.rotation.x = 0.1;
+      L.rotation.set(0.2, 0, -1.2);
+      R.rotation.set(0.2, 0, 1.2);
+      if (this.stars.length < 3) this.spawnStars(3 - this.stars.length);
+    }
+    this.updateStars(dt, now);
 
     if (this.label) this.label.position.y = 2.05 + Math.max(0, lift);
+    if (this.hpBar) this.hpBar.position.y = 2.36 + Math.max(0, lift);
     this.labelLift = Math.max(0, lift);
 
     // efek melayang
@@ -508,6 +637,54 @@ export class Avatar {
       if (c.life >= c.dur) {
         this.root.remove(c.m);
         this.confetti.splice(i, 1);
+      }
+    }
+  }
+
+  /** Pose boxing: kuda-kuda, pukulan, tangkisan, tersentak saat kena. */
+  applyBoxing(now) {
+    const st = this.boxing;
+    if (st.ko) return;
+    const [L, R] = this.arms;
+    const B = this.body;
+    if (st.blocking) {
+      // Kedua sarung menutup wajah.
+      L.rotation.set(2.05, 0, 0.42);
+      R.rotation.set(2.05, 0, -0.42);
+      B.rotation.x += 0.08;
+    } else if (!this.gest) {
+      // Kuda-kuda: kedua tangan di depan dada.
+      L.rotation.set(1.25, 0, 0.32);
+      R.rotation.set(1.25, 0, -0.32);
+      const pk = (now - this.punchT) / 0.28;
+      if (pk >= 0 && pk < 1) {
+        const ext = Math.sin(Math.PI * pk);
+        const arm = this.punchArm === 0 ? L : R;
+        arm.rotation.set(1.25 + 0.38 * ext, 0, (this.punchArm === 0 ? 0.32 : -0.32) * (1 - ext));
+        B.rotation.y += (this.punchArm === 0 ? 0.25 : -0.25) * ext;
+      }
+    }
+    const hk = (now - this.hitT) / 0.35;
+    if (hk >= 0 && hk < 1) {
+      const j = Math.sin(Math.PI * hk);
+      this.head.rotation.x -= 0.35 * j;
+      B.rotation.x -= 0.15 * j;
+    }
+  }
+
+  updateStars(dt, now) {
+    for (let i = this.stars.length - 1; i >= 0; i--) {
+      const s = this.stars[i];
+      s.life += dt;
+      const a = s.a + now * 5;
+      const y = (this.boxing && this.boxing.ko ? 0.75 : 2.0);
+      s.sp.position.set(Math.cos(a) * 0.38, y + Math.sin(now * 7 + s.a) * 0.05, Math.sin(a) * 0.38);
+      const keep = this.boxing && this.boxing.ko;
+      if (!keep && s.life >= s.dur) {
+        this.root.remove(s.sp);
+        s.sp.material.map.dispose();
+        s.sp.material.dispose();
+        this.stars.splice(i, 1);
       }
     }
   }
@@ -588,14 +765,43 @@ export class Avatar {
   }
 
   dispose() {
+    for (const s of this.stars) this.root.remove(s.sp);
+    this.stars = [];
     for (const c of this.confetti) this.root.remove(c.m);
     this.confetti = [];
     this.photoToken = (this.photoToken || 0) + 1;
     this.root.traverse((o) => {
       if (o.material) {
         if (o.material.map) o.material.map.dispose();
-        if (o.material !== shadowMat && !CONFETTI_MATS.includes(o.material)) o.material.dispose();
+        if (o.material !== shadowMat && o.material !== GLOVE_MAT && !CONFETTI_MATS.includes(o.material)) o.material.dispose();
       }
     });
   }
+}
+
+/** Bar HP + skor kecil di atas papan nama petinju. */
+function hpSprite({ hp, wins, ko }) {
+  const W = 256, H = 64;
+  const c = document.createElement('canvas');
+  c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  g.fillStyle = 'rgba(29,20,17,.85)';
+  g.fillRect(0, 8, W, 40);
+  const frac = Math.max(0, Math.min(1, hp / 100));
+  g.fillStyle = ko ? '#6b6b6b' : frac > 0.5 ? '#7bd389' : frac > 0.25 ? '#f4b740' : '#ef6461';
+  g.fillRect(6, 14, (W - 70) * frac, 28);
+  g.strokeStyle = '#f3dca8';
+  g.lineWidth = 2;
+  g.strokeRect(6, 14, W - 70, 28);
+  g.fillStyle = '#f7ecd9';
+  g.font = '700 26px Segoe UI, system-ui, sans-serif';
+  g.textBaseline = 'middle';
+  g.fillText(ko ? 'KO' : `🥊${wins || 0}`, W - 60, 29);
+  const t = new THREE.CanvasTexture(c);
+  t.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true }));
+  sp.scale.set(0.9, 0.225, 1);
+  sp.position.y = 2.36;
+  sp.renderOrder = 10;
+  return sp;
 }

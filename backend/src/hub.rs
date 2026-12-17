@@ -12,16 +12,23 @@ use std::{
 use crate::{
     avatar::Avatar,
     db::{Db, now_secs},
-    protocol::{ClaimView, ClientMsg, LockView, PlayerView, ServerMsg, VehicleView},
+    protocol::{
+        ClaimView, ClientMsg, FighterView, GamePlayerView, LockView, PlayerView, RollView,
+        ServerMsg, SessionView, ToaView, VehicleView,
+    },
     space::{self, Link, Placement, PlayerId, Space},
     world::{Rect, World, WorldDef, Zone, ZoneKind},
 };
 
+mod boxing;
+mod games;
+mod jump;
 mod media;
 mod motion;
 mod rooms;
 #[cfg(test)]
 mod testkit;
+mod toa;
 
 pub type Outbox = Vec<(PlayerId, ServerMsg)>;
 
@@ -77,6 +84,18 @@ struct Player {
     vehicle: Option<String>,
     /// Animasi gerakan (backflip, tepuk tangan, ...) berjalan sampai waktu ini.
     busy_until: Option<Instant>,
+    // ---- Tahap 3 ----
+    /// Loncatan yang sedang berjalan.
+    jump: Option<jump::JumpState>,
+    /// Boxing: HP, tangkis, cooldown pukulan, KO.
+    hp: i32,
+    blocking: bool,
+    last_punch: Option<Instant>,
+    ko_until: Option<Instant>,
+    /// Waktu mulai toa terakhir (cooldown).
+    toa_last: Option<Instant>,
+    /// Zona game yang daftar sesinya terakhir dikirim ke pemain ini.
+    sent_games: Option<String>,
 }
 
 impl Player {
@@ -130,6 +149,16 @@ pub struct Hub {
     /// Ruangan terkunci: id ruangan → siapa yang mengunci.
     locks: BTreeMap<String, rooms::Lock>,
     vehicles: BTreeMap<String, motion::Vehicle>,
+    // ---- Tahap 3 ----
+    /// Skor KO per sesi arena (dikosongkan saat arena kosong).
+    arena_wins: BTreeMap<PlayerId, u32>,
+    /// Petinju yang terakhir diumumkan (untuk mendeteksi masuk/keluar arena).
+    sent_fighters: BTreeSet<PlayerId>,
+    toa: Option<toa::Toa>,
+    sessions: BTreeMap<u32, games::Session>,
+    next_session: u32,
+    /// Generator acak (dadu, jeda Duel Refleks). Bisa di-seed di tes.
+    rng: u64,
 }
 
 fn parse_grid(s: &str) -> Option<(u32, u32)> {
@@ -174,7 +203,36 @@ impl Hub {
             spawn_counter: 0,
             locks: BTreeMap::new(),
             vehicles,
+            arena_wins: BTreeMap::new(),
+            sent_fighters: BTreeSet::new(),
+            toa: None,
+            sessions: BTreeMap::new(),
+            next_session: 0,
+            rng: {
+                use rand_core::{OsRng, RngCore};
+                OsRng.next_u64() | 1
+            },
         })
+    }
+
+    /// Seed generator acak (untuk tes yang butuh hasil dadu tetap).
+    pub fn seed(&mut self, seed: u64) {
+        self.rng = seed | 1;
+    }
+
+    /// xorshift64* — cukup untuk dadu & jeda acak.
+    fn rand_u32(&mut self) -> u32 {
+        let mut x = self.rng;
+        x ^= x >> 12;
+        x ^= x << 25;
+        x ^= x >> 27;
+        self.rng = x;
+        (x.wrapping_mul(0x2545_F491_4F6C_DD1D) >> 32) as u32
+    }
+
+    /// Bilangan acak di [lo, hi].
+    fn rand_range(&mut self, lo: u32, hi: u32) -> u32 {
+        lo + self.rand_u32() % (hi - lo + 1)
     }
 
     pub fn world(&self) -> &World {
@@ -304,6 +362,13 @@ impl Hub {
             seat: None,
             vehicle: None,
             busy_until: None,
+            jump: None,
+            hp: boxing::MAX_HP,
+            blocking: false,
+            last_punch: None,
+            ko_until: None,
+            toa_last: None,
+            sent_games: None,
         };
         let view = player.view();
         self.players.insert(id, player);
@@ -317,6 +382,8 @@ impl Hub {
                 world: self.world_json.clone(),
                 locks: self.lock_views(),
                 vehicles: self.vehicle_views(),
+                boxing: self.fighter_views(),
+                toa: self.toa_view(now),
             },
         ));
         out.extend(self.recompute());
@@ -335,6 +402,8 @@ impl Hub {
         if p.recording {
             let _ = self.db.audit(Some(id), "record_stop", "keluar");
         }
+        out.extend(self.toa_on_leave(id));
+        out.extend(self.games_on_leave(id));
         out.extend(self.recompute());
         out
     }
@@ -367,6 +436,18 @@ impl Hub {
         let mut out = self.recompute_links();
         out.extend(self.stop_media_on_space_change());
         out.extend(self.release_empty_locks());
+        out.extend(self.boxing_on_space_change());
+        out.extend(self.games_on_space_change());
+        out
+    }
+
+    /// Dipanggil berkala (±50 ms): pendaratan loncat, pulih dari KO, toa
+    /// kedaluwarsa, dan pengatur waktu game.
+    pub fn tick(&mut self, now: Instant) -> Outbox {
+        let mut out = self.jump_tick(now);
+        out.extend(self.boxing_tick(now));
+        out.extend(self.toa_tick(now));
+        out.extend(self.games_tick(now));
         out
     }
 
@@ -485,6 +566,17 @@ impl Hub {
             ClientMsg::Sit { seat } => self.handle_sit(id, &seat),
             ClientMsg::Stand => self.handle_stand(id),
             ClientMsg::Gesture { kind } => self.handle_gesture(id, &kind, now),
+            ClientMsg::Jump { n } => self.handle_jump(id, n, now),
+            ClientMsg::Punch { ry } => self.handle_punch(id, ry, now),
+            ClientMsg::Block { on } => self.handle_block(id, on),
+            ClientMsg::Toa { text } => self.handle_toa(id, text, now),
+            ClientMsg::ToaStop { id: target } => self.handle_toa_stop(id, target),
+            ClientMsg::GameCreate { kind } => self.game_create(id, &kind, now),
+            ClientMsg::GameJoin { session } => self.game_join(id, session, now),
+            ClientMsg::GameLeave => self.game_leave(id, now),
+            ClientMsg::GameStart => self.game_start(id, now),
+            ClientMsg::GameRoll => self.game_roll(id, now),
+            ClientMsg::GameReact => self.game_react(id, now),
             ClientMsg::Ping => vec![(id, ServerMsg::Pong)],
         }
     }
@@ -511,9 +603,23 @@ impl Hub {
         running: bool,
         now: Instant,
     ) -> Outbox {
+        // Loncatan yang sudah selesai: daratkan dulu (bisa terdorong keluar meja).
+        let mut landed = self.land_if_due(id, now);
+        if !landed.is_empty() {
+            return std::mem::take(&mut landed);
+        }
         let world = self.world.clone();
         let (px, pz) = self.position(id).unwrap();
-        let extra = self.extra_solids(id, (px, pz));
+        // Sedang double jump: meja bisa dilompati, dinding/kaca/pintu terkunci tetap padat.
+        let high = self.players[&id]
+            .jump
+            .as_ref()
+            .is_some_and(|j| j.double_at.is_some());
+        let extra = if high {
+            self.air_solids(id, (px, pz))
+        } else {
+            self.extra_solids(id, (px, pz))
+        };
         let vehicle = self.players[&id].vehicle.clone();
         let max_speed = match &vehicle {
             Some(v) => self.vehicle_speed(v),
@@ -522,8 +628,8 @@ impl Hub {
         let p = self.players.get_mut(&id).unwrap();
         let reject = |p: &Player| vec![(id, ServerMsg::Correct { x: p.x, z: p.z })];
 
-        // Sedang duduk: harus berdiri (Stand) dulu.
-        if p.seat.is_some() {
+        // Sedang duduk: harus berdiri (Stand) dulu. KO di ring: tidak bisa bergerak.
+        if p.seat.is_some() || p.ko_until.is_some() {
             return reject(p);
         }
         if !world.in_bounds(x, z) || !ry.is_finite() {
@@ -538,7 +644,12 @@ impl Hub {
         if dist > allowed {
             return reject(p);
         }
-        if world.segment_blocked(p.x, p.z, x, z, &extra) {
+        let blocked = if high {
+            world.segment_blocked_hard(p.x, p.z, x, z, &extra)
+        } else {
+            world.segment_blocked(p.x, p.z, x, z, &extra)
+        };
+        if blocked {
             return reject(p);
         }
 

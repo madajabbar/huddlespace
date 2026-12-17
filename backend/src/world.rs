@@ -76,6 +76,9 @@ pub struct Movement {
     pub car_speed: f64,
     pub bike_radius: f64,
     pub car_radius: f64,
+    /// Jenis furnitur yang bisa dilompati dengan double jump (meja-meja).
+    #[serde(default)]
+    pub jump_over: Vec<String>,
 }
 
 /// Kendaraan terparkir di awal (posisi berikutnya disimpan di memori server).
@@ -133,6 +136,12 @@ pub struct RoomDef {
     pub floor: Option<String>,
     #[serde(default)]
     pub skip: Vec<String>,
+    /// Arena boxing: hanya di sini pemain bisa saling pukul.
+    #[serde(default)]
+    pub arena: bool,
+    /// Tempat main game (lobby game party & papan).
+    #[serde(default)]
+    pub games: bool,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -246,6 +255,10 @@ pub struct Zone {
     /// Posisi grid untuk meja (baris, kolom), dimulai dari 1.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub grid: Option<(u32, u32)>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub arena: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub games: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -288,6 +301,13 @@ pub struct World {
     /// Persegi padat (dinding + furnitur yang bertabrakan).
     #[serde(skip)]
     pub solids: Vec<Rect>,
+    /// Seperti `solids` tapi tanpa furnitur yang bisa dilompati (meja) —
+    /// dipakai saat pemain sedang tinggi di udara (double jump).
+    #[serde(skip)]
+    pub hard_solids: Vec<Rect>,
+    /// Furnitur padat yang bisa dilompati (meja).
+    #[serde(skip)]
+    pub low_solids: Vec<Rect>,
 }
 
 /// Bangkitkan tempat duduk dari furnitur. ID berdasar posisi supaya stabil
@@ -349,6 +369,7 @@ pub fn desk_id(row: u32, col: u32) -> String {
 fn wall_height(style: &str) -> f64 {
     match style {
         "half" => 1.1,
+        "ring" => 1.0,
         _ => 2.4,
     }
 }
@@ -469,6 +490,8 @@ impl World {
                 door: d.as_ref().map(|d| d.id.clone()),
                 floor: room.floor.clone(),
                 grid: None,
+                arena: room.arena,
+                games: room.games,
             });
             doors.extend(d);
         }
@@ -492,6 +515,8 @@ impl World {
                     door: None,
                     floor: None,
                     grid: Some((row, col)),
+                    arena: false,
+                    games: false,
                 });
                 furniture.push(Furniture {
                     kind: "desk".into(),
@@ -515,7 +540,7 @@ impl World {
                 });
             }
         }
-        let solids = walls
+        let wall_rects: Vec<Rect> = walls
             .iter()
             .map(|r| Rect {
                 x: r.x,
@@ -523,7 +548,27 @@ impl World {
                 w: r.w,
                 d: r.d,
             })
-            .chain(furniture.iter().filter(|f| f.collide).map(Furniture::rect))
+            .collect();
+        let jumpable = |f: &Furniture| def.movement.jump_over.contains(&f.kind);
+        let low_solids: Vec<Rect> = furniture
+            .iter()
+            .filter(|f| f.collide && jumpable(f))
+            .map(Furniture::rect)
+            .collect();
+        let hard_solids: Vec<Rect> = wall_rects
+            .iter()
+            .copied()
+            .chain(
+                furniture
+                    .iter()
+                    .filter(|f| f.collide && !jumpable(f))
+                    .map(Furniture::rect),
+            )
+            .collect();
+        let solids = hard_solids
+            .iter()
+            .chain(low_solids.iter())
+            .copied()
             .collect();
         let mut seats = seats_for(&furniture);
         for st in &mut seats {
@@ -555,7 +600,28 @@ impl World {
             vehicles: def.vehicles.clone(),
             seats,
             solids,
+            hard_solids,
+            low_solids,
         }
+    }
+
+    /// Zona arena boxing (kalau ada) yang berisi titik ini.
+    pub fn arena_at(&self, x: f64, z: f64) -> Option<&Zone> {
+        self.zone_at(x, z).filter(|z| z.arena)
+    }
+
+    /// Seperti `segment_blocked`, tapi furnitur yang bisa dilompati diabaikan.
+    pub fn segment_blocked_hard(&self, ax: f64, az: f64, bx: f64, bz: f64, extra: &[Rect]) -> bool {
+        let dist = ((bx - ax).powi(2) + (bz - az).powi(2)).sqrt();
+        let steps = (dist / 0.05).ceil().max(1.0) as usize;
+        (0..=steps).any(|i| {
+            let t = i as f64 / steps as f64;
+            let (x, z) = (ax + (bx - ax) * t, az + (bz - az) * t);
+            self.hard_solids
+                .iter()
+                .chain(extra.iter())
+                .any(|r| r.contains_strict(x, z))
+        })
     }
 
     pub fn seat(&self, id: &str) -> Option<&Seat> {
@@ -825,6 +891,33 @@ mod tests {
             assert!(f.collide, "{kind} harus padat");
             assert!(w.is_blocked(f.x + f.w / 2.0, f.z + f.d / 2.0, &[]));
         }
+    }
+
+    #[test]
+    fn arena_and_game_corner_exist_and_desks_are_jumpable() {
+        let w = World::load_embedded();
+        let arena = w.zones.iter().find(|z| z.arena).expect("arena boxing");
+        assert!(!arena.lockable, "arena terbuka (tanpa kunci)");
+        assert!(w.zones.iter().any(|z| z.games && z.id == "game"));
+        // Tali ring padat (dinding keras), kecuali celah masuk.
+        let r = arena.rect;
+        assert!(w.segment_blocked_hard(r.x + 1.0, r.z - 0.6, r.x + 1.0, r.z + 0.6, &[]));
+        let door = w.doors.iter().find(|d| d.room == arena.id).unwrap();
+        let cx = door.rect.x + door.rect.w / 2.0;
+        assert!(!w.segment_blocked(cx, r.z - 0.6, cx, r.z + 0.6, &[]));
+        // Meja hanya ada di daftar "bisa dilompati"; dinding tidak.
+        let desk = w
+            .furniture
+            .iter()
+            .find(|f| f.kind == "desk")
+            .unwrap()
+            .rect();
+        assert!(w.low_solids.contains(&desk));
+        assert!(!w.hard_solids.contains(&desk));
+        let (cx, cz) = (desk.x + desk.w / 2.0, desk.z + desk.d / 2.0);
+        assert!(w.is_blocked(cx, cz, &[]));
+        assert!(!w.segment_blocked_hard(cx, desk.z - 0.5, cx, desk.z + desk.d + 0.5, &[]));
+        assert!(w.solids.len() == w.hard_solids.len() + w.low_solids.len());
     }
 
     #[test]

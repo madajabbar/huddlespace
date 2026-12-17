@@ -10,10 +10,11 @@ const MOVE_CODES = {
 };
 
 export class Controls {
-  constructor({ canvas, joystick, keysEl, onClick, onShortcut, onManualMove }) {
+  constructor({ canvas, joystick, keysEl, onClick, onShortcut, onShortcutUp, onManualMove }) {
     this.canvas = canvas;
     this.onClick = onClick;
     this.onShortcut = onShortcut;
+    this.onShortcutUp = onShortcutUp || (() => {});
     this.onManualMove = onManualMove;
     this.dirs = { up: false, down: false, left: false, right: false };
     this.shift = false;
@@ -52,6 +53,8 @@ export class Controls {
       const d = MOVE_CODES[e.code];
       if (d) this.dirs[d] = false;
       if (e.code === 'ShiftLeft' || e.code === 'ShiftRight') this.shift = false;
+      // Tombol tahan (mis. K = tangkis di arena) dilepas.
+      if (!d) this.onShortcutUp(e.code);
       this.renderKeys();
     });
     // Jendela kehilangan fokus: lepas semua tombol supaya tidak "macet" berjalan.
@@ -60,6 +63,7 @@ export class Controls {
   }
 
   releaseAll() {
+    this.onShortcutUp('*');
     for (const k of Object.keys(this.dirs)) this.dirs[k] = false;
     this.shift = false;
     this.renderKeys();

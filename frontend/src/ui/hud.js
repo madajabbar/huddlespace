@@ -37,7 +37,8 @@ export class Hud {
   /**
    * ctxs: daftar konteks aksi (ditampilkan bertumpuk). Jenis: free, mine,
    * other, closed-out (meja); room (dalam ruangan berpintu), locked-out (dekat
-   * ruangan terkunci); seated, driving, seat, vehicle (duduk/kendaraan).
+   * ruangan terkunci); seated, driving, seat, vehicle (duduk/kendaraan);
+   * boxing (di arena); games (di Sudut Game).
    */
   setAction(ctxs) {
     if (!Array.isArray(ctxs)) ctxs = [ctxs];
@@ -96,6 +97,19 @@ export class Hud {
           break;
         case 'seat':
           sec.append(h('div', { class: 'row' }, btn(kb('E', `Duduk${ctx.label ? ` di ${ctx.label}` : ''} 🪑`), 'interact')));
+          break;
+        case 'boxing':
+          if (ctx.ko) {
+            sec.append(h('div', { class: 'msg' }, '🥊 KO! Bangun sebentar lagi dengan HP penuh.'));
+          } else {
+            sec.append(h('div', { class: 'msg' }, '🥊 ', h('b', {}, ctx.arenaName || 'Arena Boxing'), ' — mode boxing aktif'),
+              h('div', { class: 'row' },
+                h('span', { class: 'note' }, `Klik kiri / J = pukul · tahan klik kanan / K = tangkis · HP ${ctx.hp}/100 · skor ${ctx.wins || 0}`)));
+          }
+          break;
+        case 'games':
+          sec.append(h('div', { class: 'msg' }, '🎮 ', h('b', {}, 'Sudut Game'), ' — Duel Refleks atau Ular Tangga.'),
+            h('div', { class: 'row' }, btn('Buka lobby game', 'games')));
           break;
         default:
           continue;

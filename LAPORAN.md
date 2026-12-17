@@ -365,4 +365,108 @@ Commit lokal kedua: "Tahap 2: suara, video, share, record, kunci ruangan, kendar
 
 ### Berikutnya
 
-Tahap 3 (game party + game papan di Sudut Game) **menunggu kata "lanjut" dari Mada.**
+Tahap 3 dikerjakan setelah Mada bilang lanjut (lihat di bawah).
+
+
+---
+
+## Tahap 3 — Game, boxing, loncat & toa (17 Desember 2026)
+
+Mada memutuskan Tahap 3 dan 4 dikerjakan dalam satu sesi (lihat bagian terakhir brief). Sebagian Tahap 3 sempat dikerjakan agen lain lalu dihentikan sebelum commit. Pekerjaannya saya periksa, pertahankan, dan selesaikan. Ini bukan mulai dari nol.
+
+### Yang selesai
+
+- **Game party: Duel Refleks** (2–8 orang, 5 ronde).
+  - Server menunggu jeda acak 1,5–4 detik yang dirahasiakan, lalu memberi aba-aba "SEKARANG!".
+  - Yang pertama menekan menang ronde itu, dan waktu reaksinya diukur server.
+  - Menekan sebelum aba-aba (curi start) membuat pemain gugur di ronde itu. Bila tidak ada yang menekan dalam 3 detik, ronde berakhir tanpa pemenang.
+  - Skor seri berarti tidak ada pemenang tunggal. Host bisa mengulang permainan.
+- **Game papan: Ular Tangga** (2–4 orang).
+  - Giliran mengikuti urutan bergabung, dan dadu dilempar server.
+  - Lewat 100 memantul mundur. Ada 8 tangga dan 8 ular.
+  - Pemain yang diam 30 detik dilempar otomatis supaya game tidak macet.
+  - Papan 10×10 tampil dengan token pemain.
+- **Lobby di Sudut Game** (zona bertanda `games` di `shared/world.json`).
+  - Alurnya: masuk zona → tombol 🎮 Game → buat atau gabung sesi → host mulai → main → keluar.
+  - Hanya penghuni Sudut Game yang menerima daftar sesi.
+  - Keluar dari zona berarti keluar dari sesi: host pindah ke pemain lain, dan pemain terakhir yang tersisa di Ular Tangga menang.
+  - Maksimal 6 sesi per zona, dan satu sesi per orang.
+- **Arena Boxing** (ring baru di x 38–47, z 37,5–44, masuk lewat celah tali di sisi utara).
+  - Hanya di dalam ring pemain bisa saling pukul. Masuk ring menampilkan indikator "mode boxing aktif" dan sarung tinju muncul di avatar.
+  - Kontrol: **J / klik kiri** = pukul, **tahan K / tahan klik kanan** = tangkis. Di luar ring, K tetap untuk mengetuk.
+  - Server memvalidasi: jarak ≤ 1,5 m, lawan di depan (≤ 70°), dan jeda antar pukulan 400 ms.
+  - Pukulan kena: −12 HP, lawan terdorong 0,45 m (tetap di dalam ring), dan muncul bintang. Bila ditangkis: −3 HP tanpa dorongan.
+  - HP habis = KO, terbaring 3 detik lalu bangun dengan HP penuh. Yang meng-KO mendapat +1 skor.
+  - Bar HP dan skor tampil di atas kepala petinju. Penonton di luar tali tidak bisa kena.
+  - Keluar ring = HP pulih. Skor direset saat ring kosong.
+- **Loncat (Spasi) dan double jump** (Spasi lagi di udara).
+  - Loncat terlihat semua orang dan tidak terpicu saat mengetik.
+  - Saat double jump, meja-meja bisa dilewati, termasuk meja orang lain. Daftar furnitur yang bisa dilompati ada di `movement.jumpOver`.
+  - Dinding, kaca, pintu terkunci, dan tali ring tetap padat.
+  - Mendarat di atas meja atau di dalam personal space meja tertutup milik orang lain ditolak: server mendorong pemain ke titik bebas terdekat, tanpa menembus dinding, dan mengirim koreksi posisi.
+  - Server mencatat waktu loncat. Double jump hanya sah sekali dan sesaat setelah loncat pertama, jadi klien yang dimodifikasi tidak bisa "terbang".
+- **Toa pengumuman** (tombol 📢 Toa / T).
+  - Isi pengumuman tampil sebagai banner di layar **semua orang**, berisi nama pengumum, isi, dan hitung mundur.
+  - Bila mic pengumum menyala, suaranya terdengar semua orang selama toa aktif. Ini satu-satunya pengecualian model space.
+  - Maksimal 30 detik, satu toa aktif pada satu waktu, jeda 60 detik per orang.
+  - Pengumum bisa berhenti kapan saja, dan admin bisa mematikan toa orang lain.
+  - Semua pengumuman dan pematian oleh admin tercatat di log audit.
+- **Detak server (setiap 50 ms):** menangani pendaratan, pulih dari KO, toa yang habis waktunya, dan pengatur waktu game.
+
+### Cara menjalankan
+
+Sama seperti Tahap 2: `cargo run --release --manifest-path backend/Cargo.toml` dari folder akar repo setelah `npm run build` di `frontend/`. Cara deploy lengkap ada di Tahap 4.
+
+### Hasil tes
+
+Semua tes server memakai `GR_DATA_DIR` sementara di folder scratch, bukan `data/`.
+
+| Perintah | Hasil |
+|---|---|
+| `cargo test` | 111 unit + 8 integrasi lolos. Tes baru: loncat (5), boxing (6), toa (4), game (8), layout arena/meja bisa dilompati (1) |
+| `cargo clippy --all-targets` / `cargo fmt --check` | bersih |
+| `npm run build` | lolos |
+| `node scripts/smoke.mjs <url> <kode> --tour` | lolos (regresi Tahap 1) |
+| `node scripts/smoke-t2.mjs <url> <kode>` | lolos (regresi Tahap 2) |
+| `node scripts/smoke-t3.mjs <url> <kode>` | 47/47: loncat, double jump lewat meja, pendaratan di meja didorong, kaca tetap padat, boxing (kena/tangkis/KO/skor/keluar), toa (banner, sinyal antar space, satu toa, cooldown), Duel Refleks, Ular Tangga |
+| `node frontend/scripts/t3-check.mjs <url> <kode>` | 61/61. Klien asli (`game.js`) di Node dengan DOM tiruan, dikendalikan lewat tombol Spasi/J/K/T/M dan klik panel game |
+| `scene-check`, `media-check`, `ui-check` | lolos |
+
+### Temuan & perbaikan selama verifikasi
+
+- **Suara toa tidak pernah tersambung.** Pendengar menunggu offer dan pengumum juga menunggu offer. Sekarang pengumum yang selalu membuat offer ke tiap pendengar yang belum terhubung dengannya lewat space, dan pendengar hanya menjawab (tidak ada tabrakan negosiasi). Koneksi disinkronkan ulang saat ada yang masuk, keluar, atau pindah space.
+- **Tangkis tidak pernah lepas.** Tombol K hanya dibaca saat ditekan. Sekarang `Controls` juga memberi tahu saat tombol dilepas, dan tangkisan ikut lepas saat jendela kehilangan fokus.
+- **Shortcut mati setelah form toa ditutup.** Fokus tertinggal di kotak teks, jadi T dan Spasi tidak berfungsi. Fokus sekarang dilepas saat form ditutup.
+- **Skrip uji `t3-check.mjs` rusak encoding-nya** (tulisan dobel-UTF-8 dari agen sebelumnya). Sudah dipulihkan. Skrip debug sementara `dbg-box.mjs` dihapus.
+- **Tali ring dirender sebagai dinding merah pejal.** Diganti dengan tiang dan tiga tali supaya penonton bisa melihat ke dalam.
+
+### Keputusan yang saya ambil sendiri
+
+1. **Game party = Duel Refleks.** Ini yang paling kokoh dibangun: state kecil, adil di LAN, tidak perlu kanvas gambar. **Game papan = Ular Tangga:** aturannya dikenal semua orang dan semua keputusannya ada di server.
+2. **Tekan di Duel Refleks / lempar dadu Ular Tangga:** tombol di panel game, atau **Enter** selama permainan berjalan (Enter baru membuka chat lagi setelah permainan selesai). Bukan Spasi, karena Spasi dipakai untuk loncat.
+3. **Ular Tangga:** lewat 100 memantul mundur, tidak ada giliran tambahan saat dadu 6, dan giliran yang didiamkan 30 detik dilempar otomatis.
+4. **Ring** diletakkan di dekat Sudut Game. Ring tidak bisa dikunci (arena terbuka) dan tidak bisa dimasuki kendaraan. Skor KO berlaku per sesi ring (direset saat ring kosong), tanpa leaderboard permanen.
+5. **Klik kiri di dalam ring = pukul**, jadi klik-untuk-jalan tidak dipakai di dalam ring. WASD dan joystick tetap jalan.
+6. **Double jump melewati semua jenis meja** (meja kerja, meja meeting, meja kopi, meja bundar, meja game), tidak hanya meja kerja. Sofa, counter, rak buku, dan panggung tetap padat. Daftarnya bisa diubah di `shared/world.json`.
+7. **Toa hanya membawa suara pengumum** (bukan kamera), satu arah. Orang yang sudah terhubung dengan pengumum lewat space tidak dibuatkan koneksi kedua (supaya tidak ada gema).
+
+### Yang belum terverifikasi / batasan jujur
+
+- Suara toa sungguhan antar browser, tampilan ring 3D, animasi boxing dan loncat di layar sungguhan, dan rasa permainan Duel Refleks hanya diuji dengan logika dan klien tiruan di Node. Semua ini perlu dicek dengan checklist di bawah.
+- Duel Refleks mengukur waktu saat pesan **tiba di server**. Di LAN perbedaannya kecil, tetapi Wi-Fi yang lambat bisa merugikan pemain tertentu.
+
+### Checklist manual untuk Mada (dua browser / dua orang)
+
+- [ ] Spasi = loncat. Spasi lagi di udara = loncat lebih tinggi. Teman di browser lain melihat keduanya.
+- [ ] Double jump dari lorong ke arah meja orang lain: avatar melewati meja. Mendarat di atas meja → terdorong ke samping.
+- [ ] Teman menutup mejanya (jangan ganggu), lalu kamu double jump ke dalam personal space-nya → terdorong keluar.
+- [ ] Double jump ke kaca Ruang Meeting atau pintu yang terkunci → tetap tertahan.
+- [ ] Mengetik spasi di chat tidak membuat avatar meloncat.
+- [ ] Masuk ring boxing → muncul info "mode boxing aktif" dan sarung tinju. J/klik kiri memukul teman di depan: HP-nya turun, ia terdorong, dan muncul bintang. Tahan K/klik kanan → kerusakan kecil.
+- [ ] Pukul sampai KO → teman terbaring sekitar 3 detik lalu bangun dengan HP penuh, dan skor 🥊 bertambah.
+- [ ] Penonton yang berdiri tepat di luar tali tidak bisa kena. Keluar ring → HP penuh, sarung hilang.
+- [ ] T → tulis pengumuman → banner muncul di **semua** layar, termasuk teman di ruangan lain atau di mejanya. Nyalakan mic saat toa → teman di ruangan lain mendengar suaramu. Tombol Berhenti mematikannya untuk semua orang.
+- [ ] Coba toa lagi segera → ditolak ("… detik lagi"). Admin bisa mematikan toa orang lain, dan muncul entri di log audit (panel Admin).
+- [ ] Masuk Sudut Game → 🎮 Game → buat Duel Refleks. Teman bergabung, host klik Mulai. Tekan "TEKAN" setelah aba-aba; curi start ditandai.
+- [ ] Buat Ular Tangga untuk 2 orang: giliran bergantian, dadu, naik tangga, turun ular, ada pemenang di kotak 100.
+- [ ] Keluar dari Sudut Game saat bermain → keluar dari sesi, dan orang di luar Sudut Game tidak melihat panel game.

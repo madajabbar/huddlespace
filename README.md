@@ -70,6 +70,10 @@ Saat mengembangkan frontend: jalankan backend seperti di atas, lalu `cd frontend
 | Mic / Kamera | M / V (Share & Record lewat toolbar) |
 | Kunci / buka ruangan (dari dalam) | L |
 | Claim meja / Ketuk meja tertutup atau ruangan terkunci | C / K |
+| Loncat / double jump (melewati meja) | Spasi / Spasi lagi di udara |
+| Boxing (hanya di dalam ring) | J atau klik kiri = pukul · tahan K atau klik kanan = tangkis |
+| Toa pengumuman ke seluruh kantor | T (atau tombol 📢 Toa) |
+| Game di Sudut Game | Tombol 🎮 Game · Enter = TEKAN (Duel Refleks) / lempar dadu (Ular Tangga) selama main |
 | Chat | Enter untuk mengetik, Enter kirim, Esc kembali ke scene |
 
 ## Model space
@@ -103,6 +107,13 @@ Ruangan berpintu bisa dikunci dari dalam (**L** atau tombol Kunci). Pintu ruanga
 - **Duduk:** kursi, bangku, sofa, beanbag, dan kursi bar. Satu kursi satu orang, pose menghadap arah kursi.
 - **Foto wajah:** panel Avatar → Foto wajah → Unggah. Foto dipotong persegi (geser/zoom) dan dikompres di browser jadi JPEG 256×256 lalu dipakai sebagai wajah avatar. Server menerima maks 2 MB, hanya JPG/PNG (dicek dari isi file), dan menyimpannya di `data/photos/`. Foto hanya bisa diambil oleh pengguna yang login. Saat diganti/dihapus, file lama **dipindah** ke `data/photos/removed/` (tidak disajikan lagi, tidak dihapus program); operator boleh mengosongkan folder itu.
 
+## Game, boxing, loncat, toa
+
+- **Sudut Game:** masuk ruangan, klik 🎮 Game, buat atau gabung sesi. **Duel Refleks** (2–8 orang, 5 ronde): tekan secepatnya setelah aba-aba "SEKARANG!"; curi start = gugur di ronde itu. **Ular Tangga** (2–4 orang): dadu dari server, lewat 100 memantul mundur, giliran yang didiamkan 30 detik dilempar otomatis. Keluar dari Sudut Game = keluar dari sesi.
+- **Arena Boxing:** ring di sebelah kiri Sudut Game. Hanya di dalam ring ada pukulan; ada HP, tangkis, KO 3 detik, dan skor per sesi ring. Keluar ring = HP pulih.
+- **Loncat:** Spasi. Double jump bisa melewati meja (termasuk meja orang lain), tapi dinding, kaca, pintu terkunci, dan tali ring tetap padat. Mendarat di atas meja atau di dalam meja tertutup milik orang lain akan didorong keluar oleh server.
+- **Toa:** pengumuman teks ke semua layar. Suara pengumum (bila mic menyala) terdengar semua orang selama toa aktif. Maks 30 detik, satu toa sekaligus, jeda 60 detik per orang. Admin bisa mematikan toa orang lain. Semua pengumuman tercatat di log audit.
+
 ## Tes
 
 ```powershell
@@ -110,10 +121,12 @@ cd backend; cargo test                                        # logika space, cl
 cd frontend; npm run build                                    # build frontend
 node scripts/smoke.mjs http://localhost:8788 <kode> --tour    # uji asap WebSocket (server harus jalan)
 node scripts/smoke-t2.mjs http://localhost:8788 <kode>        # Tahap 2: sinyal rtc, share/REC, kunci, kendaraan, duduk, gerakan, foto
+node scripts/smoke-t3.mjs http://localhost:8788 <kode>        # Tahap 3: loncat, boxing, toa, Duel Refleks, Ular Tangga
 node frontend/scripts/scene-check.mjs http://localhost:8788 <kode>  # cek runtime pembangun scene 3D (+ pose, kendaraan, foto)
 node frontend/scripts/media-check.mjs                         # logika WebRTC mesh dengan RTCPeerConnection tiruan
 node frontend/scripts/ui-check.mjs http://localhost:8788 <kode>     # modul UI di DOM tiruan (HUD, toolbar, media, perekam, admin, crop foto)
 node frontend/scripts/game-check.mjs http://localhost:8788 <kode>   # klien asli (game.js) + bot vs server, input keyboard/klik tiruan
+node frontend/scripts/t3-check.mjs http://localhost:8788 <kode>     # klien asli untuk fitur Tahap 3
 ```
 
 Semua cek di atas berjalan di terminal tanpa browser. Gambar 3D, suara/video nyata, dan WebRTC antar browser sungguhan tetap perlu checklist manual (lihat `LAPORAN.md`).

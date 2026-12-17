@@ -124,7 +124,7 @@ impl Hub {
     }
 
     /// Titik bebas untuk avatar (pusat + 8 titik di lingkar radius avatar).
-    fn clear_for_avatar(&self, x: f64, z: f64, extra: &[Rect]) -> bool {
+    pub(super) fn clear_for_avatar(&self, x: f64, z: f64, extra: &[Rect]) -> bool {
         let r = AVATAR_CLEARANCE;
         let d = r * std::f64::consts::FRAC_1_SQRT_2;
         self.world.in_bounds(x, z)
@@ -442,28 +442,28 @@ mod tests {
     use super::super::testkit::*;
     use super::*;
 
-    const TO_SOUTH: &[(f64, f64)] = &[(48.0, 18.25), (45.0, 30.0), (45.0, 38.0)];
+    const TO_SOUTH: &[(f64, f64)] = &[(48.0, 18.25), (37.0, 30.0), (37.0, 36.5)];
     /// Di samping sepeda-2 (17,3; 41).
     const TO_BIKE: &[(f64, f64)] = &[
         (48.0, 18.25),
-        (45.0, 30.0),
-        (45.0, 38.0),
+        (37.0, 30.0),
+        (37.0, 36.5),
         (17.3, 38.0),
         (17.3, 39.8),
     ];
     /// Di samping mobil-1 (23; 40,6).
     const TO_CAR: &[(f64, f64)] = &[
         (48.0, 18.25),
-        (45.0, 30.0),
-        (45.0, 38.0),
+        (37.0, 30.0),
+        (37.0, 36.5),
         (23.0, 38.0),
         (23.0, 39.2),
     ];
     /// Di depan sofa Lounge (dudukan di x 4,5).
     const TO_SOFA: &[(f64, f64)] = &[
         (48.0, 18.25),
-        (45.0, 30.0),
-        (45.0, 38.0),
+        (37.0, 30.0),
+        (37.0, 36.5),
         (14.0, 38.0),
         (14.0, 41.5),
         (4.5, 41.65),
@@ -611,8 +611,8 @@ mod tests {
             2,
             &[
                 (48.0, 18.25),
-                (45.0, 30.0),
-                (45.0, 38.0),
+                (37.0, 30.0),
+                (37.0, 36.5),
                 (27.5, 38.0),
                 (27.5, 29.0),
             ],
@@ -622,7 +622,7 @@ mod tests {
             "pejalan kaki boleh masuk meja kosong"
         );
         // Pintu ruangan tertutup bagi kendaraan.
-        t.walk(1, &[(45.0, 38.0), (45.0, 11.8), (7.0, 11.8)]);
+        t.walk(1, &[(37.0, 36.5), (37.0, 11.8), (7.0, 11.8)]);
         let (_, ok) = t.try_walk(1, &[(7.0, 8.5)]);
         assert!(!ok, "mobil tidak boleh masuk ruangan berpintu");
         // Dinding kaca tetap padat.
@@ -662,7 +662,7 @@ mod tests {
         // Orang lain bisa memakainya di tempat barunya.
         t.walk(
             2,
-            &[(48.0, 18.25), (45.0, 30.0), (45.0, 38.0), (31.0, 38.0)],
+            &[(48.0, 18.25), (37.0, 30.0), (37.0, 36.5), (31.0, 38.0)],
         );
         let out = t.send(
             2,

@@ -62,6 +62,7 @@ const FLOOR_COLORS = {
   'wood-stage': ['#8a5a3a', '#7a4e32'],
   'rug-warm': ['#b8553e', '#a84c37'],
   'carpet-neon': ['#2b2347', '#251e3e'],
+  'ring-canvas': ['#c9b08a', '#b89c74'],
 };
 
 export function floorTexture(kind, w, d) {
@@ -82,6 +83,14 @@ export function floorTexture(kind, w, d) {
   }
   if (kind === 'wood-stage') {
     for (let y = 0; y < 256; y += 32) { g.fillStyle = y % 64 ? a : b; g.fillRect(0, y, 256, 30); }
+    return tex(c, [w / 3, d / 3]);
+  }
+  if (kind === 'ring-canvas') {
+    // Kanvas ring: pita tepi merah-amber.
+    g.strokeStyle = '#b8323a'; g.lineWidth = 10;
+    g.strokeRect(5, 5, 246, 246);
+    g.strokeStyle = 'rgba(214,165,78,.55)'; g.lineWidth = 2;
+    g.strokeRect(14, 14, 228, 228);
     return tex(c, [w / 3, d / 3]);
   }
   // karpet: bintik halus

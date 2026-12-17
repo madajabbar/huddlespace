@@ -86,6 +86,24 @@ impl AppState {
         })
     }
 
+    /// Jalankan detak hub (±50 ms): pendaratan loncat, pulih KO, toa
+    /// kedaluwarsa, dan pengatur waktu game. Butuh runtime Tokio.
+    pub fn start_ticker(&self) {
+        let presence = self.presence.clone();
+        tokio::spawn(async move {
+            let mut iv = tokio::time::interval(std::time::Duration::from_millis(50));
+            iv.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            loop {
+                iv.tick().await;
+                let mut p = presence.lock().unwrap_or_else(|p| p.into_inner());
+                let out = p.hub.tick(Instant::now());
+                if !out.is_empty() {
+                    p.dispatch(out);
+                }
+            }
+        });
+    }
+
     fn presence(&self) -> std::sync::MutexGuard<'_, Presence> {
         self.presence.lock().unwrap_or_else(|p| p.into_inner())
     }

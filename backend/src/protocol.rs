@@ -92,6 +92,43 @@ pub enum ClientMsg {
     Gesture {
         kind: String,
     },
+    // ---- Tahap 3 ----
+    /// Loncat (n = 1) atau double jump di udara (n = 2).
+    Jump {
+        n: u8,
+    },
+    /// Pukul (hanya di arena boxing). `ry` = arah hadap saat memukul.
+    Punch {
+        #[serde(default)]
+        ry: Option<f64>,
+    },
+    /// Tahan / lepas tangkisan (arena boxing).
+    Block {
+        on: bool,
+    },
+    /// Mulai pengumuman toa ke seluruh kantor.
+    Toa {
+        text: String,
+    },
+    /// Hentikan toa. `id` diisi admin untuk mematikan toa orang lain.
+    ToaStop {
+        #[serde(default)]
+        id: Option<PlayerId>,
+    },
+    /// Buat sesi game di Sudut Game: "party" (Duel Refleks) atau "board" (Ular Tangga).
+    GameCreate {
+        kind: String,
+    },
+    GameJoin {
+        session: u32,
+    },
+    GameLeave,
+    /// Host memulai (atau mengulang) permainan.
+    GameStart,
+    /// Ular Tangga: lempar dadu (hanya pemain yang gilirannya).
+    GameRoll,
+    /// Duel Refleks: tekan secepatnya setelah aba-aba "SEKARANG!".
+    GameReact,
     Ping,
 }
 
@@ -135,6 +172,74 @@ pub struct VehicleView {
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct FighterView {
+    pub id: PlayerId,
+    pub hp: i32,
+    pub blocking: bool,
+    pub ko: bool,
+    pub wins: u32,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ToaView {
+    pub id: PlayerId,
+    pub name: String,
+    pub text: String,
+    /// Sisa waktu toa (detik).
+    pub secs_left: f64,
+    /// Mic pengumum menyala (suaranya terdengar semua orang).
+    pub mic: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct GamePlayerView {
+    pub id: PlayerId,
+    pub name: String,
+    /// Duel Refleks: ronde yang dimenangkan.
+    pub score: u32,
+    /// Ular Tangga: kotak saat ini (0 = belum masuk papan).
+    pub pos: u32,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct RollView {
+    pub id: PlayerId,
+    pub dice: u32,
+    pub from: u32,
+    /// Kotak setelah dadu (sebelum ular/tangga).
+    pub landed: u32,
+    pub to: u32,
+    /// "ladder" | "snake" | "bounce" | null
+    pub via: Option<String>,
+    pub auto: bool,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct SessionView {
+    pub id: u32,
+    /// "party" | "board"
+    pub kind: String,
+    pub host: PlayerId,
+    pub players: Vec<GamePlayerView>,
+    pub max_players: usize,
+    /// lobby | ready | go | result | playing | done
+    pub phase: String,
+    pub round: u32,
+    pub rounds: u32,
+    pub round_winner: Option<PlayerId>,
+    pub reaction_ms: Option<u32>,
+    pub false_starts: Vec<PlayerId>,
+    pub turn: Option<PlayerId>,
+    pub last_roll: Option<RollView>,
+    pub winner: Option<PlayerId>,
+    /// Sisa waktu giliran / fase (detik), bila ada batas waktu.
+    pub secs_left: Option<f64>,
+    /// Ular Tangga: pasangan (dari, ke) ular & tangga.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub jumps: Vec<(u32, u32)>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
 pub struct ClaimView {
     pub desk: String,
     pub owner: PlayerId,
@@ -152,6 +257,8 @@ pub enum ServerMsg {
         world: Arc<serde_json::Value>,
         locks: Vec<LockView>,
         vehicles: Vec<VehicleView>,
+        boxing: Vec<FighterView>,
+        toa: Option<ToaView>,
     },
     Join {
         player: PlayerView,
@@ -272,6 +379,30 @@ pub enum ServerMsg {
     Photo {
         id: PlayerId,
         photo: Option<String>,
+    },
+    // ---- Tahap 3 ----
+    Jump {
+        id: PlayerId,
+        n: u8,
+    },
+    /// Status petinju yang sedang di arena (HP, tangkis, KO, skor).
+    Boxing {
+        fighters: Vec<FighterView>,
+    },
+    /// Animasi pukulan; `target` = yang kena (bila ada).
+    Punch {
+        id: PlayerId,
+        target: Option<PlayerId>,
+        blocked: bool,
+    },
+    /// Toa aktif (atau `None` = toa berhenti).
+    Toa {
+        toa: Option<ToaView>,
+    },
+    /// Daftar sesi game di zona game tempatmu berada (kosong bila di luar).
+    Games {
+        zone: Option<String>,
+        sessions: Vec<SessionView>,
     },
     Pong,
 }

@@ -5,16 +5,18 @@ import { h, STATUS_LABEL, KIND_LABEL, timeStr } from '../util.js';
 const SCOPE_ICON = { desk: '🪑', room: '🚪', open: '🌆' };
 
 export class Panel {
-  constructor(app, { onSend, onToggle, focusScene }) {
+  constructor(app, { onSend, onToggle, focusScene, onGames }) {
     this.app = app;
     this.onSend = onSend;
     this.onToggle = onToggle;
     this.focusScene = focusScene;
+    this.onGames = onGames;
     this.tab = 'chat';
     this.unread = 0;
 
     this.tabChat = h('button', { class: 'active', onclick: () => this.setTab('chat') }, 'Chat ', this.chatBadge = h('span', { class: 'badge hidden' }, '0'));
     this.tabPeople = h('button', { onclick: () => this.setTab('people') }, 'Orang ', this.peopleCount = h('span', {}, ''));
+    this.tabGames = h('button', { onclick: () => this.setTab('games') }, 'Game');
     const minBtn = h('button', { class: 'icon-btn', title: 'Ciutkan panel', onclick: () => this.setMinimized(true) }, '⇥');
 
     this.scope = h('div', { class: 'scope' });
@@ -32,17 +34,22 @@ export class Panel {
     });
     this.chatView = h('div', { style: { display: 'flex', flexDirection: 'column', flex: '1', minHeight: '0' } }, this.scope, this.messages, form);
     this.peopleView = h('div', { class: 'people hidden' });
+    // Tab Game: pengalih ke panel game di stage (dibuka lewat tab, bukan overlay).
+    this.gamesView = h('div', { class: 'people hidden' }, h('div', { class: 'note', style: { padding: '10px' } }, 'Game dimainkan di Sudut Game. Duel Refleks (2–8 orang) dan Ular Tangga (2–4 orang).'),
+      h('button', { class: 'btn small', onclick: () => this.onGames && this.onGames() }, '🎮 Buka lobby game'),
+      h('div', { class: 'note', style: { padding: '10px' } }, 'Bisa juga dari tombol Game di toolbar.'));
 
     this.stripChat = h('button', { title: 'Chat', onclick: () => { this.setMinimized(false); this.setTab('chat'); } }, '💬', this.stripBadge = h('span', { class: 'badge hidden' }, '0'));
     const strip = h('div', { class: 'strip' },
       h('button', { title: 'Buka panel', onclick: () => this.setMinimized(false) }, '⇤'),
       this.stripChat,
       h('button', { title: 'Orang', onclick: () => { this.setMinimized(false); this.setTab('people'); } }, '👥'),
+      h('button', { title: 'Game', onclick: () => { this.setMinimized(false); this.setTab('games'); } }, '🎮'),
       h('div', { class: 'vert' }, 'Chat · Orang'));
 
     this.el = h('aside', { class: 'panel' },
-      h('div', { class: 'panel-head' }, h('div', { class: 'panel-tabs' }, this.tabChat, this.tabPeople), minBtn),
-      h('div', { class: 'panel-body' }, this.chatView, this.peopleView),
+      h('div', { class: 'panel-head' }, h('div', { class: 'panel-tabs' }, this.tabChat, this.tabPeople, this.tabGames), minBtn),
+      h('div', { class: 'panel-body' }, this.chatView, this.peopleView, this.gamesView),
       strip);
     app.append(this.el);
     const mobile = window.matchMedia('(max-width: 760px)').matches;
@@ -53,8 +60,10 @@ export class Panel {
     this.tab = t;
     this.tabChat.classList.toggle('active', t === 'chat');
     this.tabPeople.classList.toggle('active', t === 'people');
+    this.tabGames.classList.toggle('active', t === 'games');
     this.chatView.classList.toggle('hidden', t !== 'chat');
     this.peopleView.classList.toggle('hidden', t !== 'people');
+    this.gamesView.classList.toggle('hidden', t !== 'games');
     if (t === 'chat') this.clearUnread();
     this.focusScene();
   }

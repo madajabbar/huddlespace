@@ -28,6 +28,8 @@ export class Toolbar {
     this.recBtn = tool('⏺️', 'Record', () => on.record(), { cls: 'off', title: 'Rekam space ini (WebM, tersimpan di komputermu; semua di space melihat tanda REC)' });
     this.lockBtn = tool('🔓', 'Kunci', () => on.lock(), { key: 'L', cls: 'off', title: 'Kunci/buka ruangan tempatmu berada (L)' });
     this.danceBtn = tool('🕺', 'Joget', () => on.dance(), { key: 'Z' });
+    this.toaBtn = tool('📢', 'Toa', () => on.toa(), { key: 'T', title: 'Toa pengumuman ke seluruh kantor (T)' });
+    this.gameBtn = tool('🎮', 'Game', () => on.games(), { title: 'Game di Sudut Game' });
     this.statusBtn = tool('🟢', 'Status', (b) => this.toggleMenu(this.statusMenu, b));
     this.emoteBtn = tool('😊', 'Emote', (b) => this.toggleMenu(this.emoteMenu, b), { key: 'Q' });
 
@@ -52,8 +54,10 @@ export class Toolbar {
       tool('👋', 'Wave', () => on.wave(), { key: 'G' }),
       this.emoteBtn,
       this.danceBtn,
+      this.toaBtn,
       this.statusBtn,
       h('div', { class: 'tool-sep' }),
+      this.gameBtn,
       tool('🎨', 'Avatar', () => on.avatar()),
       isAdmin ? tool('🛠️', 'Admin', () => on.admin()) : null,
       tool('🚪', 'Keluar', () => on.logout()));
@@ -84,6 +88,16 @@ export class Toolbar {
 
   setDancing(on) {
     this.danceBtn.classList.toggle('active', on);
+  }
+
+  /** Mode boxing aktif (di arena) — tombol Toa tidak terpengaruh. */
+  setBoxing(on) {
+    this.boxing = on;
+  }
+
+  /** Toa sedang menyala (milik sendiri atau orang lain). */
+  setToa(on) {
+    if (this.toaBtn) this.toaBtn.classList.toggle('active', !!on);
   }
 
   setStatus(s) {
