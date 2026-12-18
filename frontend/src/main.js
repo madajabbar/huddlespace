@@ -4,6 +4,7 @@ import { api } from './api.js';
 import { h } from './util.js';
 import { Game } from './game.js';
 import { PRODUCT_NAME, setSpaceName } from './brand.js';
+import { showLanding } from './ui/landing.js';
 
 const root = document.getElementById('root');
 
@@ -14,7 +15,8 @@ async function boot() {
   } catch {
     let cfg = { registration_open: true, email_dev_mode: false };
     try { cfg = await api('GET', '/api/config'); } catch { /* abaikan */ }
-    showAuth(cfg);
+    // Belum login: landing page dulu, form masuk/daftar setelah tombol ditekan.
+    showLanding(root, cfg, (mode) => showAuth(cfg, mode));
   }
 }
 
@@ -32,7 +34,7 @@ function enter(user) {
   }
 }
 
-function showAuth(cfg) {
+function showAuth(cfg, initialMode = 'login') {
   // Nama ruang (bawaan HuddleSpace, bisa diubah admin) untuk judul tab & kartu masuk.
   setSpaceName(cfg.space_name);
   const regOpen = cfg.registration_open;
@@ -105,7 +107,43 @@ function showAuth(cfg) {
         input('password', 'Password (min. 8 karakter)', 'password', { autocomplete: 'new-password', minlength: '8' }),
         devNote(),
       );
+      const domains = Array.isArray(cfg.allowed_email_domains) ? cfg.allowed_email_domains : [];
+      if (domains.length) {
+        fields.append(h('p', { class: 'auth-step' },
+          'Pendaftaran khusus email berdomain: ', h('b', {}, domains.join(', ')), '.'));
+      }
       submit.textContent = 'Daftar';
+    } else if (m === 'loginOtp' || m === 'linkOtp') {
+      const linking = m === 'linkOtp';
+      fields.append(
+        h('p', { class: 'auth-step' }, `Kode OTP 6 digit sudah dikirim ke ${ctx.email || 'email akunmu'} untuk akun `, h('b', {}, ctx.username), '. Berlaku 10 menit, sekali pakai.'),
+        input('code', 'Kode OTP', 'text', { inputmode: 'numeric', autocomplete: 'one-time-code', maxlength: '6', class: 'otp-input', autofocus: true }),
+        h('p', { class: 'auth-step auth-why' },
+          linking
+            ? 'Email ini akan ditautkan ke akunmu dan dipakai untuk kode masuk berikutnya. '
+            : 'Masuk selalu wajib kode OTP: password saja tidak cukup. ',
+          'Kode belum masuk? Cek folder spam, atau tunggu lalu tekan "Kirim ulang kode".'),
+        devNote(),
+      );
+      submit.textContent = linking ? 'Tautkan email & masuk' : 'Verifikasi & masuk';
+      extra.append(
+        resendButton(async () => {
+          const r = linking
+            ? await api('POST', '/api/login/email', { username: ctx.username, password: ctx.password, email: ctx.rawEmail })
+            : await api('POST', '/api/login', { username: ctx.username, password: ctx.password });
+          ctx.email = r.email;
+        }),
+        link('← Kembali', () => setMode('login', {})));
+    } else if (m === 'linkEmail') {
+      fields.append(
+        h('p', { class: 'auth-step' },
+          'Akunmu belum punya email. Sekarang masuk wajib kode OTP, jadi tautkan email dulu: ',
+          'kami kirim kode verifikasi ke email itu, dan email tersebut jadi alamat kode masukmu berikutnya.'),
+        input('email', 'Email', 'email', { autocomplete: 'email', autofocus: true }),
+        devNote(),
+      );
+      submit.textContent = 'Kirim kode verifikasi';
+      extra.append(link('← Kembali', () => setMode('login', {})));
     } else if (m === 'verify') {
       fields.append(
         h('p', { class: 'auth-step' }, `Kode 6 digit sudah dikirim ke ${ctx.email || 'email pendaftaran'} untuk akun `, h('b', {}, ctx.username), '. Berlaku 10 menit.'),
@@ -149,7 +187,21 @@ function showAuth(cfg) {
     const data = Object.fromEntries(new FormData(form));
     try {
       if (mode === 'login') {
-        const { user } = await api('POST', '/api/login', data);
+        const r = await api('POST', '/api/login', data);
+        if (r.need_email) {
+          setMode('linkEmail', { username: r.username, password: data.password });
+        } else {
+          // Password benar belum cukup: lanjut langkah OTP.
+          setMode('loginOtp', { username: r.username, email: r.email, password: data.password, resendAfter: r.resend_after });
+        }
+      } else if (mode === 'loginOtp') {
+        const { user } = await api('POST', '/api/login/verify', { username: ctx.username, code: data.code });
+        enter(user);
+      } else if (mode === 'linkEmail') {
+        const r = await api('POST', '/api/login/email', { username: ctx.username, password: ctx.password, email: data.email });
+        setMode('linkOtp', { username: r.username, email: r.email, rawEmail: String(data.email).trim().toLowerCase(), password: ctx.password, resendAfter: r.resend_after });
+      } else if (mode === 'linkOtp') {
+        const { user } = await api('POST', '/api/login/email/verify', { username: ctx.username, code: data.code });
         enter(user);
       } else if (mode === 'register') {
         const r = await api('POST', '/api/register', data);
@@ -184,7 +236,7 @@ function showAuth(cfg) {
     h('p', { class: 'auth-sub' }, 'Kantor virtual kita — meja, ruang meeting, pantry, dan sudut game.'),
     tabs,
     form)));
-  setMode('login');
+  setMode(initialMode === 'register' ? 'register' : 'login');
 }
 
 boot();

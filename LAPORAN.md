@@ -1059,3 +1059,65 @@ Brief: `BRIEF-ADMIN-KAMERA.md`. Tiga hal dari uji langsung Mada.
 - Belum terverifikasi: kecerahan kamera sungguhan Mada setelah
   perbaikan ini (hard refresh Ctrl+Shift+R, matikan-nyalakan kamera).
   Verifikasi akhir menunggu itu.
+
+## Landing page, OTP wajib masuk, whitelist domain email (18 Des 2026, Moona langsung)
+
+Atas perintah Mada: kerjakan semuanya langsung, OTP wajib untuk masuk
+(tanpa OTP tidak boleh masuk), admin mengatur domain email yang boleh masuk.
+
+### 1. Landing page sebelum login
+- Pengunjung belum login melihat landing dulu (bukan langsung form login):
+  hero sambutan nama ruang custom admin (bawaan HuddleSpace), pratinjau
+  kantor (lantai kayu, karpet teal, zona meeting/pantry/game, meja claim,
+  avatar, badge REC, bar toa), tombol Masuk/Daftar, fitur, cara masuk
+  3 langkah kode undangan + OTP, FAQ, CTA penutup. Tema city-pop krem
+  hangat sama dengan aplikasi (`frontend/src/ui/landing.js` + CSS).
+- Tombol Masuk/Daftar membuka form auth yang sudah ada pada tab yang sesuai.
+  Sudah login langsung masuk kantor seperti sebelumnya. Bila whitelist
+  domain terisi, landing dan form daftar menampilkan domain yang diizinkan.
+
+### 2. OTP wajib untuk masuk
+- `POST /api/login` dengan password benar TIDAK lagi membuat sesi: kode OTP
+  (purpose `login`, TTL 10 menit, maks 5 percobaan salah, jeda kirim ulang
+  60 detik, batas laju IP/email sama seperti OTP lain) dikirim ke email akun;
+  sesi hanya dibuat `POST /api/login/verify` dengan kode benar.
+- Akun lama tanpa email (4 dari 5 akun lokal saat ini) tidak terkunci dan
+  tidak ada bypass: login mengembalikan `need_email`, lalu
+  `POST /api/login/email` (password diverifikasi ulang) mengirim OTP ke
+  email yang ditautkan dan `POST /api/login/email/verify` menyimpan email +
+  membuat sesi. Masuk berikutnya memakai OTP login biasa.
+- Daftar tetap OTP aktivasi, reset password tetap. Mode dev tanpa
+  `RESEND_API_KEY`: OTP hanya di log server. Key Resend dipasang Mada sendiri
+  terakhir; tidak ada key yang diminta/ditulis di perubahan ini.
+
+### 3. Whitelist domain email oleh admin
+- Panel admin: bagian "Domain email yang boleh masuk" (satu domain per
+  baris, tanpa `@`), tersimpan di tabel `settings`
+  (`allowed_email_domains`) + log audit `set_email_domains`.
+  Endpoint `GET/PUT /api/admin/email-domains`, khusus admin (non-admin 403).
+- Kosong = semua domain boleh (keadaan awal). Terisi = hanya domain dalam
+  daftar yang boleh daftar DAN login (termasuk tautan email akun lama);
+  server menegakkan dengan pesan Indonesia yang menyebut domain yang
+  diizinkan. Validasi format domain + normalisasi huruf kecil.
+- Perubahan tidak memutus sesi berjalan. UI memberi peringatan bila domain
+  email admin sendiri tidak termasuk daftar (atau admin belum punya email).
+
+### Verifikasi
+- `cargo test`: 124 unit + 15 integrasi HTTP lolos, termasuk tes baru
+  `email_domain_whitelist_gates_register_and_login` (non-admin 403, format
+  invalid ditolak, daftar domain luar 403, domain kantor lolos, login domain
+  luar 403 tanpa sesi, sesi berjalan tidak putus, kosong = semua boleh) dan
+  alur OTP login (password benar tanpa sesi, OTP salah ditolak, OTP benar
+  membuat sesi) serta akun lama tanpa email wajib OTP tautan email.
+- `cargo clippy --all-targets` bersih, `cargo fmt --check` bersih,
+  `npm run build` lolos.
+- Uji HTTP langsung ke server lokal + restart: lihat catatan sesi ini.
+
+### Belum terverifikasi
+- Email OTP sungguhan via Resend: menunggu `RESEND_API_KEY`/`RESEND_FROM`
+  dipasang Mada sendiri di `.env`, lalu restart dan uji daftar + masuk.
+- Visual landing di browser sungguhan (tanpa browser automation): Mada
+  membuka https://localhost:8788 dalam keadaan keluar untuk menilainya.
+- Whitelist di data kantor sungguhan: Mada memasang domain kantornya dari
+  panel admin setelah email akunnya sendiri berdomain itu / sudah ditautkan.
+

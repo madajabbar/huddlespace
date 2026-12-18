@@ -169,12 +169,35 @@ async fn cookie_is_httponly_and_login_logout_work() {
         )
         .await;
     assert_eq!(s, StatusCode::UNAUTHORIZED);
-    let (s, _, cookie) = api
+    // Password benar saja tidak cukup: OTP wajib, belum ada sesi.
+    let (s, b, cookie) = api
         .call(
             "POST",
             "/api/login",
             None,
             Some(json!({ "username": "ANA", "password": "password-panjang" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(b["need_otp"], true);
+    assert!(cookie.is_none(), "sesi hanya setelah OTP login");
+    let code = api.otp("ana@contoh.test");
+    let wrong = if code == "000000" { "111111" } else { "000000" };
+    let (s, _, _) = api
+        .call(
+            "POST",
+            "/api/login/verify",
+            None,
+            Some(json!({ "username": "ana", "code": wrong })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "OTP login salah ditolak");
+    let (s, _, cookie) = api
+        .call(
+            "POST",
+            "/api/login/verify",
+            None,
+            Some(json!({ "username": "ana", "code": code })),
         )
         .await;
     assert_eq!(s, StatusCode::OK);
@@ -631,6 +654,7 @@ async fn old_account_without_email_can_login_and_add_email() {
         .db
         .create_user("lama", "Lama", &hash, "{}")
         .unwrap();
+    // Tanpa email tidak ada sesi: wajib tautkan email lewat OTP dulu.
     let (s, b, cookie) = api
         .call(
             "POST",
@@ -640,38 +664,40 @@ async fn old_account_without_email_can_login_and_add_email() {
         )
         .await;
     assert_eq!(s, StatusCode::OK);
-    assert_eq!(b["user"]["need_email"], true);
-    let cookie = cookie.unwrap();
+    assert_eq!(b["need_email"], true);
+    assert!(cookie.is_none(), "tidak ada bypass tanpa OTP");
     let (s, _, _) = api
         .call(
             "POST",
-            "/api/me/email",
-            Some(&cookie),
-            Some(json!({ "email": "bukan-email" })),
+            "/api/login/email",
+            None,
+            Some(json!({ "username": "lama", "password": "password-lama-1", "email": "bukan-email" })),
         )
         .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
-    let (s, _, _) = api
-        .call(
-            "POST",
-            "/api/me/email",
-            Some(&cookie),
-            Some(json!({ "email": "Lama@Contoh.test" })),
-        )
-        .await;
-    assert_eq!(s, StatusCode::OK);
-    let code = api.otp("lama@contoh.test");
     let (s, b, _) = api
         .call(
             "POST",
-            "/api/me/email/verify",
-            Some(&cookie),
-            Some(json!({ "code": code })),
+            "/api/login/email",
+            None,
+            Some(json!({ "username": "lama", "password": "password-lama-1", "email": "Lama@Contoh.test" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(b["need_otp"], true);
+    let code = api.otp("lama@contoh.test");
+    let (s, b, cookie) = api
+        .call(
+            "POST",
+            "/api/login/email/verify",
+            None,
+            Some(json!({ "username": "lama", "code": code })),
         )
         .await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(b["user"]["email"], "lama@contoh.test");
     assert_eq!(b["user"]["need_email"], false);
+    assert!(cookie.is_some(), "sesi setelah OTP tautan email");
 }
 
 #[tokio::test]
@@ -775,4 +801,94 @@ async fn admin_can_rename_space_validated_persisted_and_audited() {
         body["space_name"], "Tim <Hore>",
         "nama bertahan setelah restart"
     );
+}
+
+#[tokio::test]
+async fn email_domain_whitelist_gates_register_and_login() {
+    let api = Api::new();
+    let (_, _, admin) = api.register("bos").await;
+    let admin = admin.unwrap();
+    let (_, _, member) = api.register("anggota").await;
+    let member = member.unwrap();
+
+    // Non-admin tidak bisa mengubah whitelist.
+    let (s, _, _) = api
+        .call(
+            "PUT",
+            "/api/admin/email-domains",
+            Some(&member),
+            Some(json!({ "domains": ["kantor.co.id"] })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN);
+    // Format domain tidak valid ditolak.
+    let (s, _, _) = api
+        .call(
+            "PUT",
+            "/api/admin/email-domains",
+            Some(&admin),
+            Some(json!({ "domains": ["bukan domain"] })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    // Admin memasang whitelist (dinormalisasi huruf kecil, '@' dibuang).
+    let (s, b, _) = api
+        .call(
+            "PUT",
+            "/api/admin/email-domains",
+            Some(&admin),
+            Some(json!({ "domains": ["@Kantor.co.id"] })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(b["domains"][0], "kantor.co.id");
+
+    // Daftar domain luar ditolak; domain kantor lolos sampai OTP.
+    let (s, b, _) = api.register_pending("luar").await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{b}");
+    let (s, _, _) = api
+        .call(
+            "POST",
+            "/api/register",
+            None,
+            Some(json!({ "username": "dalam", "display_name": "Dalam", "password": "password-panjang", "invite_code": "kode-tes", "email": "dalam@kantor.co.id" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+
+    // Login akun domain luar (anggota@contoh.test) ditolak sebelum OTP.
+    let (s, b, cookie) = api
+        .call(
+            "POST",
+            "/api/login",
+            None,
+            Some(json!({ "username": "anggota", "password": "password-panjang" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{b}");
+    assert!(cookie.is_none());
+    // Sesi yang sedang berjalan tidak diputus perubahan whitelist.
+    let (s, _, _) = api.call("GET", "/api/me", Some(&member), None).await;
+    assert_eq!(s, StatusCode::OK);
+
+    // Kosongkan whitelist: semua domain boleh lagi.
+    let (s, _, _) = api
+        .call(
+            "PUT",
+            "/api/admin/email-domains",
+            Some(&admin),
+            Some(json!({ "domains": [] })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    let (s, b, _) = api
+        .call(
+            "POST",
+            "/api/login",
+            None,
+            Some(json!({ "username": "anggota", "password": "password-panjang" })),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(b["need_otp"], true);
 }

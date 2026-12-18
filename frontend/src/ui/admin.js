@@ -15,6 +15,7 @@ const ACTION_LABEL = {
   release_desk: '↩️ Lepas claim',
   grant_admin: 'Menjadikan admin',
   revoke_admin: 'Mencabut admin',
+  set_email_domains: 'Ubah domain email yang boleh masuk',
   set_space_name: '🏷️ Ganti nama ruang',
 };
 
@@ -101,6 +102,40 @@ export function openAdmin({ world, claims, locks = [], onRelease, onUnlock, toas
               const r = await api('PUT', `/api/admin/users/${u.id}/admin`, { is_admin: !u.is_admin });
               toast(r.user.is_admin ? `${u.display_name} sekarang admin.` : `Admin ${u.display_name} dicabut.`);
               loadUsers();
+  // ---- Whitelist domain email ----
+  const domainInput = h('textarea', { rows: '3', placeholder: 'kantor.co.id\nsatu domain per baris; kosong = semua domain boleh', 'aria-label': 'Domain email yang boleh masuk', style: { width: '100%' } });
+  const domainMsg = h('div');
+  let myEmail = null;
+  const domainWarn = () => {
+    domainMsg.innerHTML = '';
+    const list = domainInput.value.split(/[\n,]/).map((d) => d.trim().toLowerCase().replace(/^@/, '')).filter(Boolean);
+    const myDomain = myEmail && myEmail.includes('@') ? myEmail.split('@').pop().toLowerCase() : null;
+    if (list.length && myDomain && !list.includes(myDomain)) {
+      domainMsg.append(h('div', { class: 'warn-box' },
+        `Peringatan: domain emailmu sendiri (${myDomain}) tidak ada di daftar. Sesimu yang berjalan tidak diputus, tetapi kamu tidak akan bisa masuk lagi setelah keluar sampai domainmu ditambahkan.`));
+    } else if (list.length && !myDomain) {
+      domainMsg.append(h('div', { class: 'warn-box' },
+        'Peringatan: akunmu belum punya email. Setelah keluar, kamu hanya bisa masuk dengan menautkan email berdomain dalam daftar ini.'));
+    }
+  };
+  domainInput.addEventListener('input', domainWarn);
+  api('GET', '/api/admin/email-domains').then((r) => {
+    domainInput.value = (r.domains || []).join('\n');
+    myEmail = r.my_email || null;
+    domainWarn();
+  }).catch((e) => { domainMsg.append(h('div', { class: 'form-error' }, `Gagal memuat daftar domain: ${e.message}`)); });
+  const saveDomains = async () => {
+    const domains = domainInput.value.split(/[\n,]/).map((d) => d.trim()).filter(Boolean);
+    try {
+      const r = await api('PUT', '/api/admin/email-domains', { domains });
+      domainInput.value = r.domains.join('\n');
+      domainWarn();
+      toast(r.domains.length ? `Whitelist domain disimpan: ${r.domains.join(', ')}` : 'Whitelist dikosongkan: semua domain boleh masuk.');
+    } catch (e) {
+      domainMsg.innerHTML = '';
+      domainMsg.append(h('div', { class: 'form-error' }, e.message));
+    }
+  };
             } catch (e) { toast(e.message); btn.disabled = false; }
           } }, u.is_admin ? 'Cabut admin' : 'Jadikan admin');
         return h('tr', {}, h('td', {}, `${u.display_name} (@${u.username})`),
@@ -127,6 +162,11 @@ export function openAdmin({ world, claims, locks = [], onRelease, onUnlock, toas
     h('h3', { style: { margin: '20px 0 4px', fontSize: '15px' } }, 'Pengguna & admin'),
     usersBox,
     h('div', { class: 'note' }, 'Admin bisa membuka panel ini dan mengatur ruang. Perubahan tercatat di log audit; admin terakhir tidak bisa dicabut.'),
+    h('h3', { style: { margin: '20px 0 4px', fontSize: '15px' } }, 'Domain email yang boleh masuk'),
+    h('p', { class: 'sub' }, 'Satu domain per baris, tanpa @ (mis. kantor.co.id). Bila terisi, hanya email berdomain itu yang boleh daftar dan masuk. Kosong = semua domain boleh. Sesi yang sedang berjalan tidak diputus; perubahan tercatat di log audit.'),
+    h('label', { class: 'field' }, domainInput),
+    domainMsg,
+    h('button', { class: 'btn', onclick: () => saveDomains() }, 'Simpan daftar domain'),
     h('h3', { style: { margin: '20px 0 4px', fontSize: '15px' } }, 'Denah meja'),
     h('p', { class: 'sub' }, 'Atur jumlah meja Open Space tanpa mengubah kode. Meja baru langsung bisa di-claim.'),
     h('div', { class: 'admin-grid' },

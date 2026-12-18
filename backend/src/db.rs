@@ -823,6 +823,51 @@ impl Db {
         Ok(old)
     }
 
+    /// Daftar domain email yang boleh masuk (whitelist admin).
+    /// Kosong = semua domain boleh.
+    pub fn allowed_email_domains(&self) -> rusqlite::Result<Vec<String>> {
+        Ok(self
+            .get_setting("allowed_email_domains")?
+            .map(|v| {
+                v.split(',')
+                    .map(|d| d.trim().to_lowercase())
+                    .filter(|d| !d.is_empty())
+                    .collect()
+            })
+            .unwrap_or_default())
+    }
+
+    /// Simpan whitelist domain email + log audit dalam satu transaksi.
+    /// Daftar harus sudah divalidasi & dinormalisasi pemanggil.
+    pub fn set_allowed_email_domains(
+        &self,
+        by_user: i64,
+        domains: &[String],
+    ) -> rusqlite::Result<()> {
+        let old = self.allowed_email_domains()?;
+        let value = domains.join(",");
+        self.with(|c| {
+            let tx = c.unchecked_transaction()?;
+            tx.execute(
+                "INSERT INTO settings (key, value) VALUES ('allowed_email_domains', ?1) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                params![value],
+            )?;
+            tx.execute(
+                "INSERT INTO audit_log (ts, user_id, action, detail) VALUES (?1, ?2, 'set_email_domains', ?3)",
+                params![
+                    now_secs(),
+                    by_user,
+                    format!(
+                        "dari [{}] ke [{}]",
+                        if old.is_empty() { "semua domain".into() } else { old.join(", ") },
+                        if domains.is_empty() { "semua domain".into() } else { domains.join(", ") }
+                    )
+                ],
+            )?;
+            tx.commit()
+        })
+    }
+
     pub fn set_setting(&self, key: &str, value: &str) -> rusqlite::Result<()> {
         self.with(|c| {
             c.execute("INSERT INTO settings (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value", params![key, value])

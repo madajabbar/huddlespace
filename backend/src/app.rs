@@ -130,6 +130,9 @@ pub fn router(state: AppState) -> Router {
         .route("/api/register/verify", post(register_verify))
         .route("/api/register/resend", post(register_resend))
         .route("/api/login", post(login))
+        .route("/api/login/verify", post(login_verify))
+        .route("/api/login/email", post(login_email))
+        .route("/api/login/email/verify", post(login_email_verify))
         .route("/api/password/forgot", post(password_forgot))
         .route("/api/password/reset", post(password_reset))
         .route("/api/me/email", post(me_email))
@@ -151,6 +154,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/admin/space-name", put(admin_space_name))
         .route("/api/admin/users", get(admin_users))
         .route("/api/admin/users/{id}/admin", put(admin_set_admin))
+        .route(
+            "/api/admin/email-domains",
+            get(admin_email_domains).put(admin_set_email_domains),
+        )
         .route("/ws", get(ws_handler));
     let statics = if index.exists() {
         Router::new().fallback_service(ServeDir::new(&static_dir).fallback(ServeFile::new(index)))
@@ -225,6 +232,7 @@ async fn public_config(State(state): State<AppState>) -> Json<serde_json::Value>
         "registration_open": state.config.invite_code.is_some(),
         "email_dev_mode": state.mailer.dev_mode(),
         "space_name": state.presence().hub.space_name(),
+        "allowed_email_domains": state.db.allowed_email_domains().unwrap_or_default(),
     }))
 }
 
@@ -272,6 +280,7 @@ const CHECKS_PER_IP_10MIN: usize = 30;
 const PURPOSE_VERIFY: &str = "verify";
 const PURPOSE_RESET: &str = "reset";
 const PURPOSE_EMAIL: &str = "email";
+const PURPOSE_LOGIN: &str = "login";
 
 fn too_many(msg: &str) -> Response {
     api_error(StatusCode::TOO_MANY_REQUESTS, msg)
@@ -283,6 +292,56 @@ fn rate_ok(state: &AppState, key: String, max: usize, window: Duration) -> bool 
 
 fn normalize_email(e: &str) -> String {
     e.trim().to_lowercase()
+}
+
+/// Domain dari alamat email (setelah '@' terakhir), huruf kecil.
+fn email_domain(email: &str) -> Option<String> {
+    email
+        .rsplit_once('@')
+        .map(|(_, d)| d.trim().to_lowercase())
+        .filter(|d| !d.is_empty())
+}
+
+/// Validasi satu domain whitelist: tanpa '@', label alfanumerik/minus
+/// dipisah titik, minimal satu titik, TLD huruf >= 2.
+fn validate_domain(raw: &str) -> Result<String, String> {
+    let d = raw.trim().trim_start_matches('@').to_lowercase();
+    let labels: Vec<&str> = d.split('.').collect();
+    let ok = d.len() <= 253
+        && labels.len() >= 2
+        && labels.iter().all(|l| {
+            !l.is_empty()
+                && l.len() <= 63
+                && !l.starts_with('-')
+                && !l.ends_with('-')
+                && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
+        && labels
+            .last()
+            .is_some_and(|t| t.len() >= 2 && t.chars().all(|c| c.is_ascii_alphabetic()));
+    if ok {
+        Ok(d)
+    } else {
+        Err(format!(
+            "domain \"{raw}\" tidak valid (contoh: kantor.co.id, tanpa @)"
+        ))
+    }
+}
+
+/// Bila whitelist admin terisi, hanya domain email dalam daftar yang boleh.
+/// Kosong = semua boleh. Err berisi pesan penolakan untuk pengguna.
+fn check_email_domain(state: &AppState, email: &str) -> Result<(), String> {
+    let allowed = state.db.allowed_email_domains().unwrap_or_default();
+    if allowed.is_empty() {
+        return Ok(());
+    }
+    match email_domain(email) {
+        Some(d) if allowed.contains(&d) => Ok(()),
+        _ => Err(format!(
+            "email dengan domain ini tidak diizinkan masuk. Gunakan email kantor berdomain: {}",
+            allowed.join(", ")
+        )),
+    }
 }
 
 /// Detik sampai kode baru boleh diminta (0 = boleh sekarang).
@@ -337,6 +396,13 @@ fn prepare_code(
             "Kode verifikasi akun HuddleSpace",
             format!(
                 "Halo {}, masukkan kode ini untuk mengaktifkan akun HuddleSpace kamu (username: {}).",
+                user.display_name, user.username
+            ),
+        ),
+        PURPOSE_LOGIN => (
+            "Kode masuk HuddleSpace",
+            format!(
+                "Halo {}, masukkan kode ini untuk masuk ke HuddleSpace (username: {}). Bila bukan kamu yang meminta, abaikan email ini dan ganti passwordmu.",
                 user.display_name, user.username
             ),
         ),
@@ -469,6 +535,9 @@ async fn register(
         if let Err(e) = check {
             return api_error(StatusCode::BAD_REQUEST, e);
         }
+    }
+    if let Err(e) = check_email_domain(&state, &email) {
+        return api_error(StatusCode::FORBIDDEN, &e);
     }
     if !rate_ok(
         &state,
@@ -917,7 +986,15 @@ struct LoginReq {
     password: String,
 }
 
-async fn login(State(state): State<AppState>, Json(req): Json<LoginReq>) -> Response {
+/// Masuk langkah 1: username + password. Password benar saja TIDAK membuat
+/// sesi — kode OTP dikirim ke email akun dan wajib diverifikasi di
+/// `/api/login/verify`. Akun lama tanpa email diarahkan menautkan email
+/// lewat OTP (`/api/login/email`), jadi tidak ada jalur masuk tanpa OTP.
+async fn login(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    Json(req): Json<LoginReq>,
+) -> Response {
     let username = req.username.trim().to_string();
     if state.limiter.is_blocked(&username, Instant::now()) {
         return api_error(
@@ -961,11 +1038,245 @@ async fn login(State(state): State<AppState>, Json(req): Json<LoginReq>) -> Resp
         }
         (true, Some(u)) => {
             state.limiter.success(&username);
-            with_session(&state, &u)
+            let Some(email) = u.email.clone() else {
+                // Akun lama belum punya email: wajib tautkan email via OTP dulu.
+                return Json(json!({
+                    "need_email": true,
+                    "username": u.username,
+                    "dev_mode": state.mailer.dev_mode(),
+                }))
+                .into_response();
+            };
+            if let Err(e) = check_email_domain(&state, &email) {
+                return api_error(StatusCode::FORBIDDEN, &e);
+            }
+            if !rate_ok(
+                &state,
+                format!("send-ip:{ip}"),
+                state.config.otp_ip_limit,
+                HOUR,
+            ) {
+                return too_many("terlalu banyak permintaan dari alamat ini, coba lagi nanti");
+            }
+            let wait = resend_wait(&state, u.id, PURPOSE_LOGIN);
+            if wait > 0 {
+                // Kode sebelumnya masih berlaku; jangan kirim ulang terlalu cepat.
+                let mut v = pending_json(&state, &u.username, &email, None);
+                v["need_otp"] = json!(true);
+                v["resend_after"] = json!(wait);
+                return Json(v).into_response();
+            }
+            if !rate_ok(
+                &state,
+                format!("send-email:{email}"),
+                SENDS_PER_EMAIL_HOUR,
+                HOUR,
+            ) {
+                return too_many("terlalu banyak kode dikirim ke email ini, coba lagi 1 jam lagi");
+            }
+            match issue_code(&state, &u, PURPOSE_LOGIN, &email).await {
+                Ok(code) => {
+                    let mut v = pending_json(&state, &u.username, &email, Some(code));
+                    v["need_otp"] = json!(true);
+                    Json(v).into_response()
+                }
+                Err(e) => {
+                    tracing::error!("gagal mengirim OTP masuk ke {email}: {e}");
+                    api_error(
+                        StatusCode::BAD_GATEWAY,
+                        "kode masuk gagal dikirim ke email. Coba lagi sebentar lagi",
+                    )
+                }
+            }
         }
         _ => {
             state.limiter.fail(&username, Instant::now());
             api_error(StatusCode::UNAUTHORIZED, "username atau password salah")
+        }
+    }
+}
+
+/// Masuk langkah 2: verifikasi OTP login. Sesi hanya dibuat di sini
+/// (dan di aktivasi daftar / tautan email yang sama-sama OTP).
+async fn login_verify(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    Json(req): Json<VerifyReq>,
+) -> Response {
+    if !rate_ok(
+        &state,
+        format!("check-ip:{ip}"),
+        CHECKS_PER_IP_10MIN,
+        TEN_MIN,
+    ) {
+        return too_many("terlalu banyak percobaan, coba lagi 10 menit lagi");
+    }
+    let Some(user) = state
+        .db
+        .user_by_username(req.username.trim())
+        .ok()
+        .flatten()
+        .filter(|u| !u.pending)
+    else {
+        return api_error(StatusCode::BAD_REQUEST, "kode salah atau sudah kedaluwarsa");
+    };
+    if let Some(email) = &user.email
+        && let Err(e) = check_email_domain(&state, email)
+    {
+        return api_error(StatusCode::FORBIDDEN, &e);
+    }
+    if let Err(e) = check_code(&state, user.id, PURPOSE_LOGIN, &req.code) {
+        return api_error(StatusCode::BAD_REQUEST, &e);
+    }
+    tracing::info!("akun {} masuk (OTP terverifikasi)", user.username);
+    with_session(&state, &user)
+}
+
+#[derive(Deserialize)]
+struct LoginEmailReq {
+    username: String,
+    password: String,
+    email: String,
+}
+
+/// Akun lama tanpa email: password diverifikasi ulang, lalu OTP dikirim ke
+/// email yang akan ditautkan. Whitelist domain ditegakkan di sini juga.
+async fn login_email(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    Json(req): Json<LoginEmailReq>,
+) -> Response {
+    let username = req.username.trim().to_string();
+    let email = normalize_email(&req.email);
+    if let Err(e) = mail::validate_email(&email) {
+        return api_error(StatusCode::BAD_REQUEST, e);
+    }
+    if let Err(e) = check_email_domain(&state, &email) {
+        return api_error(StatusCode::FORBIDDEN, &e);
+    }
+    if state.limiter.is_blocked(&username, Instant::now()) {
+        return api_error(
+            StatusCode::TOO_MANY_REQUESTS,
+            "terlalu banyak percobaan gagal, coba lagi 10 menit lagi",
+        );
+    }
+    let user = state.db.user_by_username(&username).ok().flatten();
+    let pw = req.password.clone();
+    let hash = user.as_ref().map(|u| u.password_hash.clone());
+    let ok = tokio::task::spawn_blocking(move || match hash {
+        Some(h) => auth::verify_password(&pw, &h),
+        None => {
+            auth::dummy_verify(&pw);
+            false
+        }
+    })
+    .await
+    .unwrap_or(false);
+    let (true, Some(u)) = (ok, user) else {
+        state.limiter.fail(&username, Instant::now());
+        return api_error(StatusCode::UNAUTHORIZED, "username atau password salah");
+    };
+    if u.pending {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "akun belum aktif: masukkan kode OTP yang dikirim ke email saat mendaftar",
+        );
+    }
+    if u.email.is_some() {
+        return api_error(
+            StatusCode::CONFLICT,
+            "akun ini sudah punya email; masuk dengan kode OTP seperti biasa",
+        );
+    }
+    match state.db.email_taken(&email, Some(u.id)) {
+        Ok(false) => {}
+        Ok(true) => return api_error(StatusCode::CONFLICT, "email sudah dipakai akun lain"),
+        Err(e) => {
+            tracing::error!("cek email gagal: {e}");
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "gagal menautkan email");
+        }
+    }
+    if !rate_ok(
+        &state,
+        format!("send-ip:{ip}"),
+        state.config.otp_ip_limit,
+        HOUR,
+    ) {
+        return too_many("terlalu banyak permintaan dari alamat ini, coba lagi nanti");
+    }
+    let wait = resend_wait(&state, u.id, PURPOSE_EMAIL);
+    if wait > 0 {
+        let mut v = pending_json(&state, &u.username, &email, None);
+        v["need_otp"] = json!(true);
+        v["resend_after"] = json!(wait);
+        return Json(v).into_response();
+    }
+    if !rate_ok(
+        &state,
+        format!("send-email:{email}"),
+        SENDS_PER_EMAIL_HOUR,
+        HOUR,
+    ) {
+        return too_many("terlalu banyak kode dikirim ke email ini, coba lagi 1 jam lagi");
+    }
+    state.limiter.success(&username);
+    match issue_code(&state, &u, PURPOSE_EMAIL, &email).await {
+        Ok(code) => {
+            let mut v = pending_json(&state, &u.username, &email, Some(code));
+            v["need_otp"] = json!(true);
+            Json(v).into_response()
+        }
+        Err(e) => {
+            tracing::error!("gagal mengirim OTP tautan email ke {email}: {e}");
+            api_error(
+                StatusCode::BAD_GATEWAY,
+                "kode verifikasi gagal dikirim. Coba lagi sebentar lagi",
+            )
+        }
+    }
+}
+
+/// Verifikasi OTP tautan email akun lama: email tersimpan, lalu sesi dibuat
+/// (OTP baru saja terbukti, setara langkah OTP login).
+async fn login_email_verify(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    Json(req): Json<VerifyReq>,
+) -> Response {
+    if !rate_ok(
+        &state,
+        format!("check-ip:{ip}"),
+        CHECKS_PER_IP_10MIN,
+        TEN_MIN,
+    ) {
+        return too_many("terlalu banyak percobaan, coba lagi 10 menit lagi");
+    }
+    let Some(user) = state
+        .db
+        .user_by_username(req.username.trim())
+        .ok()
+        .flatten()
+        .filter(|u| !u.pending && u.email.is_none())
+    else {
+        return api_error(StatusCode::BAD_REQUEST, "kode salah atau sudah kedaluwarsa");
+    };
+    let code = match check_code(&state, user.id, PURPOSE_EMAIL, &req.code) {
+        Ok(c) => c,
+        Err(e) => return api_error(StatusCode::BAD_REQUEST, &e),
+    };
+    if let Err(e) = check_email_domain(&state, &code.email) {
+        return api_error(StatusCode::FORBIDDEN, &e);
+    }
+    match state.db.set_user_email(user.id, &code.email) {
+        Ok(()) => {
+            let u = state.db.user_by_id(user.id).ok().flatten().unwrap_or(user);
+            tracing::info!("akun {} menautkan email (OTP terverifikasi)", u.username);
+            with_session(&state, &u)
+        }
+        Err(EmailError::Taken) => api_error(StatusCode::CONFLICT, "email sudah dipakai akun lain"),
+        Err(EmailError::Db(e)) => {
+            tracing::error!("simpan email gagal: {e}");
+            api_error(StatusCode::INTERNAL_SERVER_ERROR, "gagal menyimpan email")
         }
     }
 }
@@ -1284,6 +1595,63 @@ async fn admin_set_admin(
         Err(e) => {
             tracing::error!("ubah admin gagal: {e}");
             api_error(StatusCode::INTERNAL_SERVER_ERROR, "gagal mengubah admin")
+        }
+    }
+}
+
+async fn admin_email_domains(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let u = match require_admin(&state, &headers) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    Json(json!({
+        "domains": state.db.allowed_email_domains().unwrap_or_default(),
+        "my_email": u.email,
+    }))
+    .into_response()
+}
+
+#[derive(Deserialize)]
+struct EmailDomainsReq {
+    domains: Vec<String>,
+}
+
+/// Admin mengatur whitelist domain email. Kosong = semua domain boleh.
+/// Tidak memutus sesi yang sedang berjalan; penegakan di daftar + login.
+async fn admin_set_email_domains(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Json(req): Json<EmailDomainsReq>,
+) -> Response {
+    let u = match require_admin(&state, &headers) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    if req.domains.len() > 50 {
+        return api_error(StatusCode::BAD_REQUEST, "maksimal 50 domain");
+    }
+    let mut domains: Vec<String> = Vec::new();
+    for raw in &req.domains {
+        if raw.trim().is_empty() {
+            continue;
+        }
+        match validate_domain(raw) {
+            Ok(d) => {
+                if !domains.contains(&d) {
+                    domains.push(d);
+                }
+            }
+            Err(e) => return api_error(StatusCode::BAD_REQUEST, &e),
+        }
+    }
+    match state.db.set_allowed_email_domains(u.id, &domains) {
+        Ok(()) => Json(json!({ "domains": domains })).into_response(),
+        Err(e) => {
+            tracing::error!("simpan whitelist domain gagal: {e}");
+            api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "gagal menyimpan daftar domain",
+            )
         }
     }
 }
