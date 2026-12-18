@@ -224,7 +224,7 @@ export class Game {
         avatar: () => this.openAvatar(),
         toa: () => this.openToa(),
         games: () => this.openGames(),
-        admin: () => openAdmin({
+        admin: () => { try { openAdmin({
           world: this.world,
           claims: this.claims,
           locks: this.locks,
@@ -232,7 +232,7 @@ export class Game {
           onUnlock: (room) => this.net.send({ t: 'admin_unlock', room }),
           toast: (m) => this.hud.toast(m),
           spaceName: spaceName(),
-        }),
+        }); } catch (e) { this.hud.toast(`Panel admin gagal dibuka: ${e.message}`, { type: 'error', timeout: 8000 }); } },
         logout: () => this.logout(),
       },
     });

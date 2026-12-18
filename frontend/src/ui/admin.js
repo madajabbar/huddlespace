@@ -102,6 +102,17 @@ export function openAdmin({ world, claims, locks = [], onRelease, onUnlock, toas
               const r = await api('PUT', `/api/admin/users/${u.id}/admin`, { is_admin: !u.is_admin });
               toast(r.user.is_admin ? `${u.display_name} sekarang admin.` : `Admin ${u.display_name} dicabut.`);
               loadUsers();
+            } catch (e) { toast(e.message); btn.disabled = false; }
+          } }, u.is_admin ? 'Cabut admin' : 'Jadikan admin');
+        return h('tr', {}, h('td', {}, `${u.display_name} (@${u.username})`),
+          h('td', {}, u.pending ? 'menunggu verifikasi' : (u.is_admin ? 'admin' : 'pengguna')),
+          h('td', {}, btn));
+      }))));
+  };
+  const loadUsers = () => api('GET', '/api/admin/users')
+    .then((r) => renderUsers(r.users))
+    .catch((e) => { usersBox.textContent = `Gagal memuat pengguna: ${e.message}`; });
+  loadUsers();
   // ---- Whitelist domain email ----
   const domainInput = h('textarea', { rows: '3', placeholder: 'kantor.co.id\nsatu domain per baris; kosong = semua domain boleh', 'aria-label': 'Domain email yang boleh masuk', style: { width: '100%' } });
   const domainMsg = h('div');
@@ -136,17 +147,6 @@ export function openAdmin({ world, claims, locks = [], onRelease, onUnlock, toas
       domainMsg.append(h('div', { class: 'form-error' }, e.message));
     }
   };
-            } catch (e) { toast(e.message); btn.disabled = false; }
-          } }, u.is_admin ? 'Cabut admin' : 'Jadikan admin');
-        return h('tr', {}, h('td', {}, `${u.display_name} (@${u.username})`),
-          h('td', {}, u.pending ? 'menunggu verifikasi' : (u.is_admin ? 'admin' : 'pengguna')),
-          h('td', {}, btn));
-      }))));
-  };
-  const loadUsers = () => api('GET', '/api/admin/users')
-    .then((r) => renderUsers(r.users))
-    .catch((e) => { usersBox.textContent = `Gagal memuat pengguna: ${e.message}`; });
-  loadUsers();
   const claimRows = claims.length
     ? claims.map((c) => h('tr', {}, h('td', {}, deskName(c.desk)), h('td', {}, c.owner_name), h('td', {}, c.closed ? '🔒 tertutup' : 'terbuka'),
       h('td', {}, h('button', { class: 'btn small ghost', onclick: (e) => { onRelease(c.desk); e.target.closest('tr').remove(); } }, 'Lepas'))))

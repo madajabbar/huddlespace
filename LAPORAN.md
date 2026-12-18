@@ -1121,3 +1121,10 @@ Atas perintah Mada: kerjakan semuanya langsung, OTP wajib untuk masuk
 - Whitelist di data kantor sungguhan: Mada memasang domain kantornya dari
   panel admin setelah email akunnya sendiri berdomain itu / sudah ditautkan.
 
+
+## Panel admin tidak terbuka (18 Des 2026)
+
+- Akar: blok whitelist domain email tersisip di dalam callback tombol Jadikan/Cabut admin di ui/admin.js, sehingga domainInput tidak dikenal saat modal dibangun dan openAdmin melempar ReferenceError sebelum modal tampil. Klik Admin terlihat tidak melakukan apa-apa.
+- Perbaikan: blok whitelist dipindah ke lingkup openAdmin setelah loadUsers(); handler Admin di game.js dibungkus try/catch, error kini tampil sebagai toast.
+- Verifikasi: node --check admin.js+game.js, npm run build lolos, dist memuat pengaman toast. Visual browser sungguhan menunggu Mada setelah git pull + rebuild Docker di server.
+
