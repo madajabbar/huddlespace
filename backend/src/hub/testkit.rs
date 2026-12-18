@@ -29,6 +29,7 @@ pub(crate) fn setup(n: i64) -> T {
                 avatar: Avatar::default(),
                 is_admin: i == 1,
                 photo: None,
+                body_avatar: None,
             },
             t,
         );

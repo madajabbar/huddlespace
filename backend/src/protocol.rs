@@ -154,6 +154,7 @@ pub struct PlayerView {
     pub recording: bool,
     pub screen_stream: Option<String>,
     pub photo: Option<String>,
+    pub body_avatar: Option<String>,
     pub seat: Option<String>,
     pub vehicle: Option<String>,
 }
@@ -395,6 +396,10 @@ pub enum ServerMsg {
     Photo {
         id: PlayerId,
         photo: Option<String>,
+    },
+    BodyAvatar {
+        id: PlayerId,
+        body_avatar: Option<String>,
     },
     // ---- Tahap 3 ----
     Jump {

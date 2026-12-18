@@ -45,6 +45,7 @@ use crate::{
 const WS_MAX_MESSAGE: usize = 64 * 1024;
 /// Foto wajah: maks 2 MB (klien sudah mengompres ke JPEG kecil).
 pub const PHOTO_MAX_BYTES: usize = 2 * 1024 * 1024;
+pub const BODY_AVATAR_MAX_BYTES: usize = 4 * 1024 * 1024;
 
 /// Hub + koneksi aktif di bawah satu kunci, supaya urutan pesan konsisten.
 pub struct Presence {
@@ -147,6 +148,13 @@ pub fn router(state: AppState) -> Router {
                 .layer(axum::extract::DefaultBodyLimit::max(PHOTO_MAX_BYTES)),
         )
         .route("/api/photos/{file}", get(get_photo))
+        .route(
+            "/api/me/body-avatar",
+            post(upload_body_avatar)
+                .delete(delete_body_avatar)
+                .layer(axum::extract::DefaultBodyLimit::max(BODY_AVATAR_MAX_BYTES)),
+        )
+        .route("/api/body-avatars/{file}", get(get_body_avatar))
         .route("/api/ice", get(ice_servers))
         .route("/api/world", get(world))
         .route("/api/admin/desk-grid", put(admin_desk_grid))
@@ -202,6 +210,7 @@ fn user_json(u: &UserRow) -> serde_json::Value {
         "is_admin": u.is_admin,
         "avatar": Avatar::from_db(u.avatar_json.as_deref()),
         "photo": u.photo,
+        "body_avatar": u.body_avatar,
         "email": u.email,
         "need_email": u.email.is_none(),
     })
@@ -1340,7 +1349,7 @@ pub fn valid_photo_name(name: &str) -> bool {
     let Some((uid, rand)) = stem.split_once('-') else {
         return false;
     };
-    matches!(ext, "jpg" | "png")
+    matches!(ext, "jpg" | "png" | "webp")
         && !uid.is_empty()
         && uid.len() <= 12
         && uid.bytes().all(|b| b.is_ascii_digit())
@@ -1350,14 +1359,26 @@ pub fn valid_photo_name(name: &str) -> bool {
             .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
 }
 
-/// Kenali JPEG/PNG dari byte awalnya (bukan dari header Content-Type klien).
+/// Kenali JPEG/PNG/WebP dari byte awalnya (bukan dari header Content-Type klien).
 pub fn sniff_image(b: &[u8]) -> Option<&'static str> {
     if b.len() > 3 && b[..3] == [0xFF, 0xD8, 0xFF] {
         Some("jpg")
     } else if b.len() > 8 && b[..8] == [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A] {
         Some("png")
+    } else if b.len() > 12 && &b[..4] == b"RIFF" && &b[8..12] == b"WEBP" {
+        Some("webp")
     } else {
         None
+    }
+}
+
+fn image_content_type(file: &str) -> &'static str {
+    if file.ends_with(".png") {
+        "image/png"
+    } else if file.ends_with(".webp") {
+        "image/webp"
+    } else {
+        "image/jpeg"
     }
 }
 
@@ -1382,10 +1403,16 @@ async fn upload_photo(State(state): State<AppState>, headers: HeaderMap, body: B
         return api_error(StatusCode::UNAUTHORIZED, "belum masuk");
     };
     if body.len() > PHOTO_MAX_BYTES {
-        return api_error(StatusCode::PAYLOAD_TOO_LARGE, "foto maksimal 2 MB");
+        return api_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "Foto terlalu besar: maksimal 2 MB. Kecilkan dulu gambarnya, lalu unggah lagi.",
+        );
     }
     let Some(ext) = sniff_image(&body) else {
-        return api_error(StatusCode::BAD_REQUEST, "foto harus JPG atau PNG");
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "Format foto tidak didukung. Pakai gambar PNG, JPG, atau WebP.",
+        );
     };
     // Nama acak baru tiap unggah → URL berubah, cache lama tidak terpakai.
     let name = format!("{}-{:016x}.{ext}", u.id, rand_u64());
@@ -1449,11 +1476,7 @@ async fn get_photo(
     }
     match std::fs::read(photos_dir(&state).join(&file)) {
         Ok(bytes) => {
-            let ct = if file.ends_with(".png") {
-                "image/png"
-            } else {
-                "image/jpeg"
-            };
+            let ct = image_content_type(&file);
             (
                 [
                     (header::CONTENT_TYPE, ct),
@@ -1467,6 +1490,131 @@ async fn get_photo(
             )
                 .into_response()
         }
+        Err(_) => api_error(StatusCode::NOT_FOUND, "tidak ada"),
+    }
+}
+
+// ---------- avatar badan dari gambar ----------
+
+fn body_avatars_dir(state: &AppState) -> std::path::PathBuf {
+    state.config.data_dir.join("body-avatars")
+}
+
+/// File lama tidak dihapus: dipindah ke `body-avatars/removed/`.
+fn retire_body_avatar(state: &AppState, name: &str) {
+    if !valid_photo_name(name) {
+        return;
+    }
+    let dir = body_avatars_dir(state);
+    let removed = dir.join("removed");
+    if let Err(e) = std::fs::create_dir_all(&removed)
+        .and_then(|_| std::fs::rename(dir.join(name), removed.join(name)))
+    {
+        tracing::warn!("memindah avatar badan lama {name} gagal: {e}");
+    }
+}
+
+async fn upload_body_avatar(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let Some((u, _)) = current_user(&state, &headers) else {
+        return api_error(StatusCode::UNAUTHORIZED, "belum masuk");
+    };
+    if body.is_empty() {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "Gambarnya kosong. Pilih file PNG, JPG, atau WebP.",
+        );
+    }
+    if body.len() > BODY_AVATAR_MAX_BYTES {
+        return api_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "Gambar avatar badan terlalu besar: maksimal 4 MB. Kecilkan dulu gambarnya, lalu unggah lagi.",
+        );
+    }
+    let Some(ext) = sniff_image(&body) else {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "Format gambar tidak didukung. Pakai PNG (boleh transparan), JPG, atau WebP.",
+        );
+    };
+    let name = format!("{}-{:016x}.{ext}", u.id, rand_u64());
+    let dir = body_avatars_dir(&state);
+    if let Err(e) =
+        std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(&name), &body))
+    {
+        tracing::error!("simpan avatar badan gagal: {e}");
+        return api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "gagal menyimpan avatar badan",
+        );
+    }
+    match state.db.set_body_avatar(u.id, Some(&name)) {
+        Ok(old) => {
+            if let Some(old) = old {
+                retire_body_avatar(&state, &old);
+            }
+        }
+        Err(e) => {
+            tracing::error!("simpan avatar badan (db) gagal: {e}");
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "gagal menyimpan avatar badan",
+            );
+        }
+    }
+    let mut p = state.presence();
+    let out = p.hub.set_body_avatar(u.id, Some(name.clone()));
+    p.dispatch(out);
+    Json(json!({ "body_avatar": name })).into_response()
+}
+
+async fn delete_body_avatar(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let Some((u, _)) = current_user(&state, &headers) else {
+        return api_error(StatusCode::UNAUTHORIZED, "belum masuk");
+    };
+    match state.db.set_body_avatar(u.id, None) {
+        Ok(Some(old)) => retire_body_avatar(&state, &old),
+        Ok(None) => {}
+        Err(e) => {
+            tracing::error!("hapus avatar badan (db) gagal: {e}");
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "gagal menghapus avatar badan",
+            );
+        }
+    }
+    let mut p = state.presence();
+    let out = p.hub.set_body_avatar(u.id, None);
+    p.dispatch(out);
+    Json(json!({ "body_avatar": null })).into_response()
+}
+
+async fn get_body_avatar(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Path(file): axum::extract::Path<String>,
+) -> Response {
+    if current_user(&state, &headers).is_none() {
+        return api_error(StatusCode::UNAUTHORIZED, "belum masuk");
+    }
+    if !valid_photo_name(&file) {
+        return api_error(StatusCode::NOT_FOUND, "tidak ada");
+    }
+    match std::fs::read(body_avatars_dir(&state).join(&file)) {
+        Ok(bytes) => (
+            [
+                (header::CONTENT_TYPE, image_content_type(&file)),
+                (
+                    header::CACHE_CONTROL,
+                    "private, max-age=31536000, immutable",
+                ),
+            ],
+            bytes,
+        )
+            .into_response(),
         Err(_) => api_error(StatusCode::NOT_FOUND, "tidak ada"),
     }
 }
@@ -1801,6 +1949,7 @@ async fn run_socket(state: AppState, user: UserRow, socket: WebSocket) {
             avatar: Avatar::from_db(user.avatar_json.as_deref()),
             is_admin: user.is_admin,
             photo: user.photo.clone(),
+            body_avatar: user.body_avatar.clone(),
         };
         let out = p.hub.join(info, Instant::now());
         p.dispatch(out);

@@ -86,11 +86,12 @@ const MIGRATIONS: &[(i64, &str)] = &[
     CREATE INDEX IF NOT EXISTS email_codes_user ON email_codes(user_id, purpose);
     "#,
     ),
+    // Avatar badan dari gambar unggahan (nama file di data/body-avatars). Aditif.
+    (4, "ALTER TABLE users ADD COLUMN body_avatar TEXT;"),
 ];
 
 /// Kolom `users` yang dibaca `map_user` (urutan penting).
-const USER_COLS: &str =
-    "id, username, display_name, password_hash, is_admin, avatar_json, photo, email, pending";
+const USER_COLS: &str = "id, username, display_name, password_hash, is_admin, avatar_json, photo, email, pending, body_avatar";
 
 pub fn now_secs() -> i64 {
     SystemTime::now()
@@ -113,6 +114,8 @@ pub struct UserRow {
     pub is_admin: bool,
     pub avatar_json: Option<String>,
     pub photo: Option<String>,
+    /// Avatar badan dari gambar (nama file di data/body-avatars), bila dipilih.
+    pub body_avatar: Option<String>,
     /// Email terverifikasi (akun lama dari Tahap 1–3 bisa `None`).
     pub email: Option<String>,
     /// Akun baru yang belum memasukkan OTP: belum bisa masuk.
@@ -280,6 +283,7 @@ impl Db {
             is_admin,
             avatar_json: Some(avatar_json.to_string()),
             photo: None,
+            body_avatar: None,
             email: None,
             pending,
         })
@@ -296,6 +300,7 @@ impl Db {
             photo: r.get(6)?,
             email: r.get(7)?,
             pending: r.get::<_, i64>(8)? != 0,
+            body_avatar: r.get(9)?,
         })
     }
 
@@ -338,6 +343,29 @@ impl Db {
         })
     }
 
+    /// Set / lepas avatar badan. Mengembalikan nama file lama (kalau ada).
+    pub fn set_body_avatar(
+        &self,
+        user_id: i64,
+        body_avatar: Option<&str>,
+    ) -> rusqlite::Result<Option<String>> {
+        self.with(|c| {
+            let old: Option<String> = c
+                .query_row(
+                    "SELECT body_avatar FROM users WHERE id = ?1",
+                    [user_id],
+                    |r| r.get(0),
+                )
+                .optional()?
+                .flatten();
+            c.execute(
+                "UPDATE users SET body_avatar = ?1 WHERE id = ?2",
+                params![body_avatar, user_id],
+            )?;
+            Ok(old)
+        })
+    }
+
     pub fn set_avatar(&self, user_id: i64, avatar_json: &str) -> rusqlite::Result<()> {
         self.with(|c| {
             c.execute(
@@ -368,7 +396,7 @@ impl Db {
     pub fn session_user(&self, token_hash: &str) -> rusqlite::Result<Option<UserRow>> {
         self.with(|c| {
             c.query_row(
-                "SELECT u.id, u.username, u.display_name, u.password_hash, u.is_admin, u.avatar_json, u.photo, u.email, u.pending
+                "SELECT u.id, u.username, u.display_name, u.password_hash, u.is_admin, u.avatar_json, u.photo, u.email, u.pending, u.body_avatar
                  FROM sessions s JOIN users u ON u.id = s.user_id
                  WHERE s.token_hash = ?1 AND s.revoked_at IS NULL AND s.expires_at > ?2 AND u.pending = 0",
                 params![token_hash, now_secs()],

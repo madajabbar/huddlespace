@@ -7,9 +7,10 @@ import { openPhotoCrop } from './photoCrop.js';
 /**
  * photo: { url: string|null, upload(blob) → Promise<url>, remove() → Promise }
  */
-export function openAvatarEditor(current, { onSave, onClose, photo, onEmail, email }) {
+export function openAvatarEditor(current, { onSave, onClose, photo, body, onEmail, email }) {
   let draft = { ...current };
   let photoUrl = photo ? photo.url : null;
+  let bodyUrl = body ? body.url : null;
   const canvas = h('canvas');
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
@@ -29,6 +30,7 @@ export function openAvatarEditor(current, { onSave, onClose, photo, onEmail, ema
   av.label.visible = false;
   av.root.rotation.y = Math.PI; // hadap kamera
   if (photoUrl) av.setPhoto(photoUrl);
+  if (bodyUrl) av.setBodyImage(bodyUrl);
   scene.add(av.root);
 
   const rebuild = () => {
@@ -37,7 +39,7 @@ export function openAvatarEditor(current, { onSave, onClose, photo, onEmail, ema
   };
 
   const groups = h('div');
-  const fileInput = h('input', { type: 'file', accept: 'image/jpeg,image/png', style: { display: 'none' } });
+  const fileInput = h('input', { type: 'file', accept: 'image/jpeg,image/png,image/webp', style: { display: 'none' } });
   fileInput.addEventListener('change', () => {
     const f = fileInput.files && fileInput.files[0];
     fileInput.value = '';
@@ -55,6 +57,18 @@ export function openAvatarEditor(current, { onSave, onClose, photo, onEmail, ema
       });
     } catch (e) { err.textContent = e.message; }
   });
+  const bodyInput = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', style: { display: 'none' } });
+  bodyInput.addEventListener('change', async () => {
+    const f = bodyInput.files && bodyInput.files[0];
+    bodyInput.value = '';
+    if (!f || !body) return;
+    err.textContent = '';
+    try {
+      bodyUrl = await body.upload(f);
+      av.setBodyImage(bodyUrl);
+      refresh();
+    } catch (e) { err.textContent = e.message; }
+  });
   const refresh = () => {
     groups.innerHTML = '';
     if (photo) {
@@ -67,7 +81,19 @@ export function openAvatarEditor(current, { onSave, onClose, photo, onEmail, ema
               err.textContent = '';
               try { await photo.remove(); photoUrl = null; av.setPhoto(null); refresh(); } catch (e) { err.textContent = e.message; }
             } }, '🗑 Hapus foto') : null,
-            h('div', { class: 'note' }, 'JPG/PNG, dipotong persegi & dikompres di browser. Tersimpan di server untuk akunmu dan terlihat semua orang. Berlaku langsung.')))));
+            h('div', { class: 'note' }, 'PNG/JPG/WebP (maks 2 MB), dipotong lingkaran & dikompres di browser. Tersimpan di server untuk akunmu dan terlihat semua orang. Berlaku langsung.')))));
+    }
+    if (body) {
+      groups.append(h('div', { class: 'opt-group photo-group' }, h('h4', {}, 'Avatar badan dari gambar'),
+        h('div', { class: 'photo-row' },
+          bodyUrl ? h('img', { class: 'photo-thumb body-thumb', src: bodyUrl, alt: 'Avatar badan' }) : h('div', { class: 'photo-thumb empty' }, '🧍'),
+          h('div', { class: 'photo-actions' },
+            h('button', { class: 'chip', onclick: () => bodyInput.click() }, bodyUrl ? '🖼️ Ganti gambar badan' : '🖼️ Unggah gambar badan'),
+            bodyUrl ? h('button', { class: 'chip', onclick: async () => {
+              err.textContent = '';
+              try { await body.remove(); bodyUrl = null; av.setBodyImage(null); refresh(); } catch (e) { err.textContent = e.message; }
+            } }, '↩️ Kembali ke avatar bawaan') : null,
+            h('div', { class: 'note' }, 'PNG transparan paling bagus (JPG/WebP juga bisa), maks 4 MB. Gambar menggantikan badan chibi sebagai sprite, tersimpan per akun dan terlihat semua orang.')))));
     }
     const sw = (title, field, colors) => h('div', { class: 'opt-group' }, h('h4', {}, title),
       h('div', { class: 'swatches' }, ...colors.map((c) => h('button', {
@@ -113,7 +139,7 @@ export function openAvatarEditor(current, { onSave, onClose, photo, onEmail, ema
   });
   const preview = h('div', { class: 'preview' }, canvas);
   const modal = h('div', { class: 'modal' },
-    fileInput,
+    fileInput, bodyInput,
     h('h2', {}, 'Kustom karakter'),
     h('p', { class: 'sub' }, 'Pilihanmu tersimpan di akun dan langsung terlihat oleh semua orang.'),
     h('div', { class: 'editor' }, preview, groups),

@@ -55,6 +55,8 @@ pub struct JoinInfo {
     pub is_admin: bool,
     /// Nama file foto wajah (di data/photos), bila ada.
     pub photo: Option<String>,
+    /// Nama file avatar badan (di data/body-avatars), bila dipilih.
+    pub body_avatar: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -119,6 +121,7 @@ impl Player {
             recording: self.recording,
             screen_stream: self.screen_stream.clone(),
             photo: self.info.photo.clone(),
+            body_avatar: self.info.body_avatar.clone(),
             seat: self.seat.clone(),
             vehicle: self.vehicle.clone(),
         }
@@ -424,6 +427,17 @@ impl Hub {
             Some(p) => {
                 p.info.photo = photo.clone();
                 self.broadcast(ServerMsg::Photo { id, photo }, None)
+            }
+            None => vec![],
+        }
+    }
+
+    /// Avatar badan diganti/dihapus lewat REST; kabari semua klien.
+    pub fn set_body_avatar(&mut self, id: PlayerId, body_avatar: Option<String>) -> Outbox {
+        match self.players.get_mut(&id) {
+            Some(p) => {
+                p.info.body_avatar = body_avatar.clone();
+                self.broadcast(ServerMsg::BodyAvatar { id, body_avatar }, None)
             }
             None => vec![],
         }
@@ -1043,6 +1057,7 @@ mod tests {
                 avatar: Avatar::default(),
                 is_admin: false,
                 photo: None,
+                body_avatar: None,
             },
             s.t,
         );
@@ -1067,6 +1082,7 @@ mod tests {
                 avatar: Avatar::default(),
                 is_admin: false,
                 photo: None,
+                body_avatar: None,
             },
             s.t,
         );

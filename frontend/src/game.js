@@ -39,6 +39,7 @@ const TOA_COOLDOWN_UI = 60; // detik (sama dengan server)
 const TOA_MAX_SECS_UI = 30; // detik (sama dengan server)
 
 const photoUrl = (name) => (name ? `/api/photos/${encodeURIComponent(name)}` : null);
+const bodyAvatarUrl = (name) => (name ? `/api/body-avatars/${encodeURIComponent(name)}` : null);
 const rectDist = (r, x, z) => Math.hypot(Math.max(r.x - x, 0, x - (r.x + r.w)), Math.max(r.z - z, 0, z - (r.z + r.d)));
 
 const MEDIA_NAME = { mic: 'mikrofon', cam: 'kamera', share: 'berbagi layar' };
@@ -391,14 +392,14 @@ export class Game {
     const existing = this.players.get(p.id);
     if (existing) this.removePlayer(p.id);
     const flags = { mic: p.mic, cam: p.cam, screen: p.screen, recording: p.recording, screen_stream: p.screen_stream };
-    const av = new Avatar({ avatar: p.avatar, name: p.name, status: p.status, photo: photoUrl(p.photo), flags: { mic: p.mic, cam: p.cam, screen: p.screen, rec: p.recording } });
+    const av = new Avatar({ avatar: p.avatar, name: p.name, status: p.status, photo: photoUrl(p.photo), bodyImage: bodyAvatarUrl(p.body_avatar), flags: { mic: p.mic, cam: p.cam, screen: p.screen, rec: p.recording } });
     av.root.position.set(p.x, 0, p.z);
     av.root.rotation.y = p.ry;
     av.dancing = p.dancing;
     this.scene.add(av.root);
     const rec = {
       id: p.id, name: p.name, status: p.status, avatar: p.avatar, isAdmin: p.is_admin, photo: p.photo,
-      flags, seat: p.seat, vehicle: p.vehicle,
+      flags, seat: p.seat, vehicle: p.vehicle, bodyAvatar: p.body_avatar,
       x: p.x, z: p.z, ry: p.ry, av, buf: [{ t: this.now(), x: p.x, z: p.z, ry: p.ry }], speed: 0,
     };
     this.players.set(p.id, rec);
@@ -649,6 +650,12 @@ export class Game {
         const p = this.players.get(m.id);
         if (p) { p.photo = m.photo; p.av.setPhoto(photoUrl(m.photo)); }
         if (m.id === this.me.id) this.me.photo = m.photo;
+        break;
+      }
+      case 'body_avatar': {
+        const p = this.players.get(m.id);
+        if (p) { p.bodyAvatar = m.body_avatar; p.av.setBodyImage(bodyAvatarUrl(m.body_avatar)); }
+        if (m.id === this.me.id) this.me.body_avatar = m.body_avatar;
         break;
       }
       case 'claims':
@@ -1587,6 +1594,23 @@ export class Game {
           await api('DELETE', '/api/me/photo');
           this.me.photo = null;
           this.hud.toast('Foto wajah dihapus — kembali ke wajah biasa.');
+        },
+      },
+      body: {
+        url: bodyAvatarUrl(this.me.body_avatar),
+        upload: async (file) => {
+          if (file.size > 4 * 1024 * 1024) throw new Error('Gambar avatar badan terlalu besar: maksimal 4 MB.');
+          const res = await fetch('/api/me/body-avatar', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file });
+          const data = await res.json().catch(() => null);
+          if (!res.ok) throw new Error((data && data.error) || `Gagal mengunggah (${res.status})`);
+          this.me.body_avatar = data.body_avatar;
+          this.hud.toast('Avatar badan tersimpan — badanmu sekarang dari gambar itu.');
+          return bodyAvatarUrl(data.body_avatar);
+        },
+        remove: async () => {
+          await api('DELETE', '/api/me/body-avatar');
+          this.me.body_avatar = null;
+          this.hud.toast('Avatar badan dihapus — kembali ke avatar bawaan.');
         },
       },
     });

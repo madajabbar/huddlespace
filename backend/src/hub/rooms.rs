@@ -378,6 +378,7 @@ mod tests {
                 avatar: Avatar::default(),
                 is_admin: false,
                 photo: None,
+                body_avatar: None,
             },
             t.t,
         );

@@ -97,6 +97,7 @@ export class Avatar {
     this.setAppearance(data.avatar);
     this.setLabel(data.name, data.status || 'available', data.flags || {});
     if (data.photo) this.setPhoto(data.photo);
+    if (data.bodyImage) this.setBodyImage(data.bodyImage);
   }
 
   setAppearance(a) {
@@ -239,6 +240,41 @@ export class Avatar {
     };
     img.onerror = () => { if (token === this.photoToken) for (const m of this.faceParts) m.visible = true; };
     img.src = this.photoUrl;
+  }
+
+  /** Avatar badan dari gambar unggahan: sprite billboard menggantikan badan
+   *  chibi. PNG transparan tampil apa adanya. url null = kembali bawaan. */
+  setBodyImage(url) {
+    if ((url || null) === (this.bodyImageUrl || null) && (this.bodySprite || !url)) return;
+    this.bodyImageUrl = url || null;
+    if (this.bodySprite) {
+      this.root.remove(this.bodySprite);
+      this.bodySprite.material.map.dispose();
+      this.bodySprite.material.dispose();
+      this.bodySprite = null;
+    }
+    this.body.visible = !url;
+    if (!url) return;
+    const token = (this.bodyToken = (this.bodyToken || 0) + 1);
+    const img = new Image();
+    img.onload = () => {
+      if (token !== this.bodyToken) return;
+      const tex = new THREE.Texture(img);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.needsUpdate = true;
+      const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, alphaTest: 0.02, depthWrite: false });
+      const sp = new THREE.Sprite(mat);
+      const hgt = 1.78;
+      const aspect = img.naturalWidth / Math.max(1, img.naturalHeight);
+      sp.scale.set(hgt * Math.min(aspect, 1.6), hgt, 1);
+      sp.position.y = hgt / 2;
+      sp.renderOrder = 3;
+      this.bodySprite = sp;
+      this.root.add(sp);
+      this.body.visible = false;
+    };
+    img.onerror = () => { if (token === this.bodyToken) this.body.visible = true; };
+    img.src = url;
   }
 
   buildHair(head, style, m) {
@@ -549,6 +585,11 @@ export class Avatar {
     this.head.rotation.set(0, 0, 0);
     this.thumb.visible = false;
     let lift = 0;
+    if (this.bodySprite) {
+      const waving = now < this.waveUntil;
+      this.bodySprite.material.rotation = waving ? Math.sin(now * 14) * 0.14 : 0;
+      this.bodySprite.position.y = 0.89 + (waving ? Math.abs(Math.sin(now * 7)) * 0.12 : Math.sin(now * 2) * 0.015);
+    }
     if (this.speaking && this.speakRing) {
       const pulse = 1 + Math.sin(now * 8) * 0.1;
       this.speakRing.scale.set(pulse, pulse, 1);
