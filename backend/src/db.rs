@@ -119,6 +119,22 @@ pub struct UserRow {
     pub pending: bool,
 }
 
+/// Pengguna untuk daftar admin (tanpa hash/email).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AdminUserRow {
+    pub id: i64,
+    pub username: String,
+    pub display_name: String,
+    pub is_admin: bool,
+    pub pending: bool,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum SetAdminError {
+    NotFound,
+    LastAdmin,
+}
+
 #[derive(Debug)]
 pub enum CreateUserError {
     UsernameTaken,
@@ -602,6 +618,84 @@ impl Db {
         })
     }
 
+    /// Semua pengguna terdaftar untuk panel admin (admin dulu, lalu nama).
+    pub fn list_users(&self) -> rusqlite::Result<Vec<AdminUserRow>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT id, username, display_name, is_admin, pending FROM users
+                 ORDER BY is_admin DESC, display_name COLLATE NOCASE, id",
+            )?;
+            let rows = st.query_map([], |r| {
+                Ok(AdminUserRow {
+                    id: r.get(0)?,
+                    username: r.get(1)?,
+                    display_name: r.get(2)?,
+                    is_admin: r.get::<_, i64>(3)? != 0,
+                    pending: r.get::<_, i64>(4)? != 0,
+                })
+            })?;
+            rows.collect()
+        })
+    }
+
+    /// Beri/cabut admin dalam satu transaksi + log audit. Mencabut admin
+    /// terakhir ditolak supaya selalu ada minimal satu admin.
+    pub fn set_user_admin(
+        &self,
+        by_user: i64,
+        target_id: i64,
+        admin: bool,
+    ) -> rusqlite::Result<Result<AdminUserRow, SetAdminError>> {
+        let mut conn = self.conn.lock().unwrap_or_else(|p| p.into_inner());
+        let tx = conn.transaction()?;
+        let target = tx
+            .query_row(
+                "SELECT id, username, display_name, is_admin, pending FROM users WHERE id = ?1",
+                [target_id],
+                |r| {
+                    Ok(AdminUserRow {
+                        id: r.get(0)?,
+                        username: r.get(1)?,
+                        display_name: r.get(2)?,
+                        is_admin: r.get::<_, i64>(3)? != 0,
+                        pending: r.get::<_, i64>(4)? != 0,
+                    })
+                },
+            )
+            .optional()?;
+        let Some(mut target) = target else {
+            return Ok(Err(SetAdminError::NotFound));
+        };
+        if !admin && target.is_admin {
+            let admins: i64 = tx.query_row(
+                "SELECT COUNT(*) FROM users WHERE is_admin = 1 AND pending = 0",
+                [],
+                |r| r.get(0),
+            )?;
+            if admins <= 1 {
+                return Ok(Err(SetAdminError::LastAdmin));
+            }
+        }
+        if target.is_admin != admin {
+            tx.execute(
+                "UPDATE users SET is_admin = ?1 WHERE id = ?2",
+                params![admin as i64, target_id],
+            )?;
+            tx.execute(
+                "INSERT INTO audit_log (ts, user_id, action, detail) VALUES (?1, ?2, ?3, ?4)",
+                params![
+                    now_secs(),
+                    by_user,
+                    if admin { "grant_admin" } else { "revoke_admin" },
+                    format!("{} ({})", target.display_name, target.username)
+                ],
+            )?;
+            target.is_admin = admin;
+        }
+        tx.commit()?;
+        Ok(Ok(target))
+    }
+
     pub fn audit(&self, user_id: Option<i64>, action: &str, detail: &str) -> rusqlite::Result<()> {
         self.with(|c| {
             c.execute(
@@ -1001,6 +1095,44 @@ mod tests {
         db.create_session("t2", u.id, 3600).unwrap();
         assert_eq!(db.revoke_user_sessions(u.id).unwrap(), 2);
         assert!(db.session_user("t1").unwrap().is_none());
+    }
+
+    #[test]
+    fn grant_and_revoke_admin_with_last_admin_guard() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(dir.path()).unwrap();
+        let a = db.create_user("a", "A", "h", "{}").unwrap();
+        let b = db.create_user("b", "B", "h", "{}").unwrap();
+        assert!(a.is_admin && !b.is_admin);
+        // Admin terakhir tidak bisa dicabut (termasuk oleh dirinya).
+        assert_eq!(
+            db.set_user_admin(a.id, a.id, false).unwrap(),
+            Err(SetAdminError::LastAdmin)
+        );
+        assert_eq!(
+            db.set_user_admin(a.id, 9999, true).unwrap(),
+            Err(SetAdminError::NotFound)
+        );
+        let b2 = db.set_user_admin(a.id, b.id, true).unwrap().unwrap();
+        assert!(b2.is_admin);
+        assert!(db.user_by_id(b.id).unwrap().unwrap().is_admin);
+        let users = db.list_users().unwrap();
+        assert_eq!(users.len(), 2);
+        assert!(users.iter().all(|u| u.is_admin));
+        // Sekarang a boleh dicabut oleh b, lalu b jadi admin terakhir.
+        assert!(
+            !db.set_user_admin(b.id, a.id, false)
+                .unwrap()
+                .unwrap()
+                .is_admin
+        );
+        assert_eq!(
+            db.set_user_admin(b.id, b.id, false).unwrap(),
+            Err(SetAdminError::LastAdmin)
+        );
+        let audit = db.recent_audit(10).unwrap();
+        assert!(audit.iter().any(|r| r.action == "grant_admin"));
+        assert!(audit.iter().any(|r| r.action == "revoke_admin"));
     }
 
     #[test]

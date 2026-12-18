@@ -940,3 +940,61 @@ Durasi dan format di atas dicek dengan `ffmpeg -i` pada file final. Waktu tiap a
 ### Commit
 
 Commit lokal "Video promosi + tutorial HuddleSpace (narasi menunggu Moona)", **tidak di-push** sesuai brief. File frame mentah dan klip antara tidak di-commit (tetap di folder scratch).
+
+## Admin grant, teks layar masuk, kamera berkedip (18 Des 2026, Moona langsung)
+
+Brief: `BRIEF-ADMIN-KAMERA.md`. Tiga hal dari uji langsung Mada.
+
+### 1. Admin memberi/mencabut admin
+
+- Panel admin bagian baru "Pengguna & admin": daftar semua pengguna terdaftar
+  (nama, username, status admin/pengguna/menunggu verifikasi) dengan tombol
+  "Jadikan admin" / "Cabut admin". Tombol cabut admin terakhir nonaktif.
+- Endpoint baru: `GET /api/admin/users` dan `PUT /api/admin/users/{id}/admin`
+  `{is_admin}`. Hanya admin (non-admin 403, belum masuk 401). Mencabut admin
+  terakhir ditolak 409. Perubahan persisten di `users.is_admin`, tercatat log
+  audit `grant_admin`/`revoke_admin` (siapa ke siapa) dalam transaksi yang sama.
+  Pengguna yang baru diberi admin langsung bisa memakai endpoint admin tanpa
+  daftar ulang (sesi membaca `is_admin` dari DB tiap permintaan); tombol Admin
+  di toolbar tampil setelah reload.
+- Label audit baru di panel: "Menjadikan admin" / "Mencabut admin".
+
+### 2. Teks "pengguna pertama menjadi admin" dihapus dari UI
+
+- Baris kaki kartu masuk di `frontend/src/main.js` dihapus. Perilaku tetap:
+  akun aktif pertama otomatis admin, hanya tidak diumumkan. Tidak ditemukan
+  teks sejenis lain di UI.
+
+### 3. Kamera pratinjau berkedip terang-redup
+
+- Pemeriksaan kode: tile video tidak dibuat ulang (Map per peserta), `srcObject`
+  hanya dipasang saat track berganti (`setVideo` menjaga `dataset.track`),
+  `replaceTrack` hanya saat mic/kamera/share berubah, tidak ada animasi opacity
+  pada tile. Jadi kedip terang-redup bukan dari render aplikasi.
+- Penyebab paling mungkin: auto-exposure kamera berburu di bawah lampu ruangan
+  50 Hz dengan frameRate lama `ideal 20, max 30` yang tidak selaras listrik.
+  Constraint kamera distabilkan ke `frameRate: { ideal: 25, max: 25 }`
+  (640x360 tetap) supaya exposure selaras 50 Hz.
+- Belum terverifikasi dengan kamera sungguhan di ruangan Mada: perlu Mada
+  mencoba lagi; bila masih kedip, penyebabnya lampu/kamera dan langkah
+  berikutnya adalah cahaya ruangan atau setelan kamera di OS.
+
+### Tes
+
+- `cargo fmt` bersih; `cargo test` lolos (termasuk tes DB baru
+  `grant_and_revoke_admin_with_last_admin_guard`; 14 tes integrasi HTTP lolos);
+  `cargo clippy --all-targets -- -D warnings` lolos; `npm run build` lolos.
+- `node frontend/scripts/media-check.mjs`: semua pemeriksaan media lolos.
+- Uji endpoint di server terisolasi (data kosong, port 8799, dua akun uji):
+  non-admin daftar/grant 403; admin terakhir cabut diri 409; grant 200 dan
+  pengguna kedua langsung bisa daftar pengguna + ganti nama ruang 200; revoke
+  200 lalu aksesnya kembali 403; audit memuat grant_admin dan revoke_admin.
+  Data asli tidak disentuh, tidak ada data dihapus.
+- Server utama di-restart build baru: https://localhost:8788 200, judul
+  HuddleSpace, `/api/admin/users` tanpa sesi 401.
+
+### Belum terverifikasi
+
+- Kedip kamera di kamera/lampu sungguhan Mada (lihat di atas).
+- Tampilan visual panel admin bagian pengguna di browser sungguhan.
+

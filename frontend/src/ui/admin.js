@@ -13,6 +13,8 @@ const ACTION_LABEL = {
   set_desk_grid: '🗺️ Ubah jumlah meja',
   claim_desk: '💺 Claim meja',
   release_desk: '↩️ Lepas claim',
+  grant_admin: 'Menjadikan admin',
+  revoke_admin: 'Mencabut admin',
   set_space_name: '🏷️ Ganti nama ruang',
 };
 
@@ -83,6 +85,33 @@ export function openAdmin({ world, claims, locks = [], onRelease, onUnlock, toas
       h('td', {}, ACTION_LABEL[it.action] || it.action),
       h('td', {}, it.action.startsWith('room') || it.action.startsWith('record') ? roomName(it.detail.split(' ')[0]) + (it.detail.includes(' ') ? ' ' + it.detail.slice(it.detail.indexOf(' ') + 1) : '') : it.detail))))));
   }).catch((e) => { auditBox.textContent = `Gagal memuat log: ${e.message}`; });
+  const usersBox = h('div', { class: 'note' }, 'Memuat pengguna…');
+  const renderUsers = (users) => {
+    usersBox.innerHTML = '';
+    const admins = users.filter((u) => u.is_admin && !u.pending).length;
+    usersBox.append(h('table', { class: 'claims-table' },
+      h('thead', {}, h('tr', {}, h('th', {}, 'Pengguna'), h('th', {}, 'Status'), h('th', {}, ''))),
+      h('tbody', {}, ...users.map((u) => {
+        const lastAdmin = u.is_admin && admins <= 1;
+        const btn = h('button', { class: 'btn small ghost', disabled: lastAdmin ? '' : null,
+          title: lastAdmin ? 'Admin terakhir tidak bisa dicabut' : '',
+          onclick: async () => {
+            btn.disabled = true;
+            try {
+              const r = await api('PUT', `/api/admin/users/${u.id}/admin`, { is_admin: !u.is_admin });
+              toast(r.user.is_admin ? `${u.display_name} sekarang admin.` : `Admin ${u.display_name} dicabut.`);
+              loadUsers();
+            } catch (e) { toast(e.message); btn.disabled = false; }
+          } }, u.is_admin ? 'Cabut admin' : 'Jadikan admin');
+        return h('tr', {}, h('td', {}, `${u.display_name} (@${u.username})`),
+          h('td', {}, u.pending ? 'menunggu verifikasi' : (u.is_admin ? 'admin' : 'pengguna')),
+          h('td', {}, btn));
+      }))));
+  };
+  const loadUsers = () => api('GET', '/api/admin/users')
+    .then((r) => renderUsers(r.users))
+    .catch((e) => { usersBox.textContent = `Gagal memuat pengguna: ${e.message}`; });
+  loadUsers();
   const claimRows = claims.length
     ? claims.map((c) => h('tr', {}, h('td', {}, deskName(c.desk)), h('td', {}, c.owner_name), h('td', {}, c.closed ? '🔒 tertutup' : 'terbuka'),
       h('td', {}, h('button', { class: 'btn small ghost', onclick: (e) => { onRelease(c.desk); e.target.closest('tr').remove(); } }, 'Lepas'))))
@@ -95,6 +124,9 @@ export function openAdmin({ world, claims, locks = [], onRelease, onUnlock, toas
       h('button', { class: 'btn', onclick: () => saveName() }, 'Simpan nama')),
     nameMsg,
     h('div', { class: 'note' }, 'Bawaan: HuddleSpace. Berlaku langsung untuk semua yang sedang online dan tercatat di log audit.'),
+    h('h3', { style: { margin: '20px 0 4px', fontSize: '15px' } }, 'Pengguna & admin'),
+    usersBox,
+    h('div', { class: 'note' }, 'Admin bisa membuka panel ini dan mengatur ruang. Perubahan tercatat di log audit; admin terakhir tidak bisa dicabut.'),
     h('h3', { style: { margin: '20px 0 4px', fontSize: '15px' } }, 'Denah meja'),
     h('p', { class: 'sub' }, 'Atur jumlah meja Open Space tanpa mengubah kode. Meja baru langsung bisa di-claim.'),
     h('div', { class: 'admin-grid' },

@@ -183,8 +183,7 @@ function showAuth(cfg) {
     h('div', { class: 'brand' }, h('div', { class: 'brand-mark' }, '🏙️'), brandTitle(cfg.space_name)),
     h('p', { class: 'auth-sub' }, 'Kantor virtual kita — meja, ruang meeting, pantry, dan sudut game.'),
     tabs,
-    form,
-    h('div', { class: 'auth-foot' }, 'Pengguna pertama yang mengaktifkan akun menjadi admin.'))));
+    form)));
   setMode('login');
 }
 

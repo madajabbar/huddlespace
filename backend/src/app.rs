@@ -12,7 +12,7 @@ use axum::{
     Json, Router,
     body::Bytes,
     extract::{
-        ConnectInfo, FromRequestParts, State, WebSocketUpgrade,
+        ConnectInfo, FromRequestParts, Path, State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
     http::{HeaderMap, HeaderValue, StatusCode, header, request::Parts},
@@ -33,7 +33,7 @@ use crate::{
     avatar::Avatar,
     brand,
     config::Config,
-    db::{CreateUserError, Db, EmailError, UserRow},
+    db::{CreateUserError, Db, EmailError, SetAdminError, UserRow},
     hub::{GridError, Hub, JoinInfo, Outbox},
     mail::{self, Mailer},
     protocol::{ClientMsg, ServerMsg},
@@ -149,6 +149,8 @@ pub fn router(state: AppState) -> Router {
         .route("/api/admin/desk-grid", put(admin_desk_grid))
         .route("/api/admin/audit", get(admin_audit))
         .route("/api/admin/space-name", put(admin_space_name))
+        .route("/api/admin/users", get(admin_users))
+        .route("/api/admin/users/{id}/admin", put(admin_set_admin))
         .route("/ws", get(ws_handler));
     let statics = if index.exists() {
         Router::new().fallback_service(ServeDir::new(&static_dir).fallback(ServeFile::new(index)))
@@ -1218,6 +1220,70 @@ async fn admin_audit(State(state): State<AppState>, headers: HeaderMap) -> Respo
         Err(e) => {
             tracing::error!("baca audit gagal: {e}");
             api_error(StatusCode::INTERNAL_SERVER_ERROR, "gagal membaca log")
+        }
+    }
+}
+
+fn require_admin(state: &AppState, headers: &HeaderMap) -> Result<UserRow, Response> {
+    let Some((u, _)) = current_user(state, headers) else {
+        return Err(api_error(StatusCode::UNAUTHORIZED, "belum masuk"));
+    };
+    if !u.is_admin {
+        return Err(api_error(StatusCode::FORBIDDEN, "khusus admin"));
+    }
+    Ok(u)
+}
+
+async fn admin_users(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if let Err(r) = require_admin(&state, &headers) {
+        return r;
+    }
+    match state.db.list_users() {
+        Ok(users) => Json(json!({
+            "users": users.iter().map(|u| json!({
+                "id": u.id, "username": u.username, "display_name": u.display_name,
+                "is_admin": u.is_admin, "pending": u.pending,
+            })).collect::<Vec<_>>()
+        }))
+        .into_response(),
+        Err(e) => {
+            tracing::error!("daftar pengguna gagal: {e}");
+            api_error(StatusCode::INTERNAL_SERVER_ERROR, "gagal membaca pengguna")
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct SetAdminReq {
+    is_admin: bool,
+}
+
+async fn admin_set_admin(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<i64>,
+    Json(req): Json<SetAdminReq>,
+) -> Response {
+    let u = match require_admin(&state, &headers) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    match state.db.set_user_admin(u.id, id, req.is_admin) {
+        Ok(Ok(t)) => Json(json!({
+            "user": { "id": t.id, "username": t.username, "display_name": t.display_name,
+                      "is_admin": t.is_admin, "pending": t.pending }
+        }))
+        .into_response(),
+        Ok(Err(SetAdminError::NotFound)) => {
+            api_error(StatusCode::NOT_FOUND, "pengguna tidak ditemukan")
+        }
+        Ok(Err(SetAdminError::LastAdmin)) => api_error(
+            StatusCode::CONFLICT,
+            "admin terakhir tidak bisa dicabut; jadikan pengguna lain admin dulu",
+        ),
+        Err(e) => {
+            tracing::error!("ubah admin gagal: {e}");
+            api_error(StatusCode::INTERNAL_SERVER_ERROR, "gagal mengubah admin")
         }
     }
 }

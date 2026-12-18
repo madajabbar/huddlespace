@@ -229,7 +229,9 @@ export class MediaMesh {
     if (on) {
       if (!this.secure) throw new Error(INSECURE_MSG);
       await this.ensureDevice('videoinput');
-      const s = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 20, max: 30 } } });
+      // 25 fps tetap: selaras listrik 50 Hz (Indonesia) supaya auto-exposure
+      // kamera tidak berburu terang-redup (kedat-kedut) di bawah lampu ruangan.
+      const s = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 25, max: 25 } } });
       const track = s.getVideoTracks()[0];
       if (!track) throw noDevice('kamera');
       if (this.cam) this.cam.stop();
