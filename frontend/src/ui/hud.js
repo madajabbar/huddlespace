@@ -111,10 +111,10 @@ export class Hud {
           }
           break;
         case 'announce':
-          sec.append(h('div', { class: 'msg' }, '📢 ', h('b', {}, ctx.label || 'Titik Pengumuman'),
+          sec.append(h('div', { class: 'msg' }, '📢 ', h('b', {}, ctx.label || 'Podium Area Presentasi'),
             ctx.mine ? ' — kamu sedang mengumumkan ke seluruh kantor.'
               : ctx.active ? ` — ${ctx.byName} sedang mengumumkan.`
-                : ' — berdiri di sini untuk pengumuman suara sekantor (maks 30 detik).'),
+                : ' — berdiri di podium ini untuk pengumuman suara sekantor (maks 30 detik).'),
             h('div', { class: 'row' },
               ctx.mine ? btn('⏹ Berhenti mengumumkan', 'announce-stop')
                 : ctx.active ? h('span', { class: 'note' }, 'Tunggu pengumuman selesai.')

@@ -42,6 +42,8 @@ const TOA_MAX_SECS_UI = 30; // detik (sama dengan server)
 
 const photoUrl = (name) => (name ? `/api/photos/${encodeURIComponent(name)}` : null);
 const bodyAvatarUrl = (name) => (name ? `/api/body-avatars/${encodeURIComponent(name)}` : null);
+/** Di dalam persegi podium pengumuman? */
+const inAnnounceRect = (spot, x, z) => !!(spot && x >= spot.x && x <= spot.x + spot.w && z >= spot.z && z <= spot.z + spot.d);
 const rectDist = (r, x, z) => Math.hypot(Math.max(r.x - x, 0, x - (r.x + r.w)), Math.max(r.z - z, 0, z - (r.z + r.d)));
 
 const MEDIA_NAME = { mic: 'mikrofon', cam: 'kamera', share: 'berbagi layar' };
@@ -423,7 +425,7 @@ export class Game {
     if (existing) this.removePlayer(p.id);
     const flags = { mic: p.mic, cam: p.cam, screen: p.screen, recording: p.recording, screen_stream: p.screen_stream };
     const av = new Avatar({ avatar: p.avatar, name: p.name, status: p.status, photo: photoUrl(p.photo), bodyImage: bodyAvatarUrl(p.body_avatar), flags: { mic: p.mic, cam: p.cam, screen: p.screen, rec: p.recording } });
-    av.root.position.set(p.x, 0, p.z);
+    av.root.position.set(p.x, this.groundY(p.x, p.z), p.z);
     av.root.rotation.y = p.ry;
     av.dancing = p.dancing;
     this.scene.add(av.root);
@@ -447,7 +449,7 @@ export class Game {
   snapPlayer(p, x, z, ry) {
     p.x = x; p.z = z; p.ry = ry;
     p.buf = [{ t: this.now(), x, z, ry }];
-    p.av.root.position.set(x, 0, z);
+    p.av.root.position.set(x, this.groundY(x, z), z);
     p.av.root.rotation.y = ry;
     if (p.id === this.me.id) {
       this.pos = { x, z };
@@ -1068,7 +1070,7 @@ export class Game {
     this.toaUi.openCompose((text) => this.net.send({ t: 'toa', text }));
   }
 
-  /** Pengumuman suara dari titik pengumuman: nyalakan mic dulu bila mati. */
+  /** Pengumuman suara dari podium Area Presentasi: nyalakan mic dulu bila mati. */
   async startAnnounce() {
     if (this.toa) {
       this.hud.toast(this.toa.id === this.me.id ? 'Pengumumanmu masih menyala.' : `${this.toa.name} sedang mengumumkan. Tunggu sampai selesai.`);
@@ -1084,8 +1086,13 @@ export class Game {
   }
 
   inAnnounceSpot() {
+    return inAnnounceRect(this.world && this.world.announceSpot, this.pos.x, this.pos.z);
+  }
+
+  /** Tinggi permukaan di titik ini: di atas podium avatar naik setinggi podium. */
+  groundY(x, z) {
     const spot = this.world && this.world.announceSpot;
-    return !!(spot && Math.hypot(this.pos.x - spot.x, this.pos.z - spot.z) <= spot.r);
+    return inAnnounceRect(spot, x, z) ? (spot.height || 0.37) : 0;
   }
 
   stopToa() {
@@ -1408,7 +1415,7 @@ export class Game {
       break;
     }
     const spot = this.world.announceSpot;
-    if (spot && Math.hypot(x - spot.x, pz - spot.z) <= spot.r) {
+    if (inAnnounceRect(spot, x, pz)) {
       out.push({
         kind: 'announce', label: spot.label,
         active: !!this.toa, mine: !!(this.toa && this.toa.id === this.me.id),
@@ -1874,6 +1881,7 @@ export class Game {
     const moved = Math.hypot(x - root.position.x, z - root.position.z);
     root.position.x = x;
     root.position.z = z;
+    root.position.y += (this.groundY(x, z) - root.position.y) * Math.min(1, dt * 10);
     root.rotation.y = lerpAngle(root.rotation.y, ry, Math.min(1, dt * 12));
     if (p.vehicle) p.av.pedal = this.vehicles.pedalPhase(p.vehicle);
     p.av.update(dt, now, dt > 0 ? moved / dt : 0);
@@ -1918,7 +1926,7 @@ export class Game {
       const speed = this.stepLocal(dt);
       const mine = this.players.get(this.me.id);
       mine.x = this.pos.x; mine.z = this.pos.z;
-      mine.av.root.position.set(this.pos.x, 0, this.pos.z);
+      mine.av.root.position.set(this.pos.x, mine.av.root.position.y + (this.groundY(this.pos.x, this.pos.z) - mine.av.root.position.y) * Math.min(1, dt * 10), this.pos.z);
       mine.av.root.rotation.y = this.ry;
       if (this.vehicle) mine.av.pedal = this.vehicles.pedalPhase(this.vehicle);
       mine.av.update(dt, now, speed);
@@ -1927,7 +1935,7 @@ export class Game {
       this.vehicles.update((id) => this.players.get(id)?.av.root, dt);
 
       // Kamera orbit mengikuti avatar.
-      this.camTarget.lerp(new THREE.Vector3(this.pos.x, 0, this.pos.z), Math.min(1, dt * 6));
+      this.camTarget.lerp(new THREE.Vector3(this.pos.x, this.groundY(this.pos.x, this.pos.z), this.pos.z), Math.min(1, dt * 6));
       const c = this.controls;
       const tgt = this.camTarget.clone().add(new THREE.Vector3(0, 0.9, 0));
       this.camera.position.set(
@@ -1947,7 +1955,7 @@ export class Game {
         // Indikator lagi ngomong (lokal, dari analyser mic/stream remote).
         const inSpot = this.inAnnounceSpot();
         if (inSpot && !this.wasInSpot && !this.toa) {
-          this.hud.toast('📢 Kamu di Titik Pengumuman. Pakai kartu aksi untuk pengumuman suara sekantor.', { timeout: 4500 });
+          this.hud.toast('📢 Kamu di Podium Area Presentasi. Pakai kartu aksi untuk pengumuman suara sekantor.', { timeout: 4500 });
         }
         this.wasInSpot = inSpot;
         const speaking = this.media.pollSpeaking();

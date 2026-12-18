@@ -1252,3 +1252,27 @@ suara, `4ec28d2` setting perangkat.
   masuk berdua; colek dari panel Orang, masuk Ruang Meeting lalu tombol
   Media tempel tautan YouTube, berdiri di lingkaran kuning dekat spawn
   untuk pengumuman suara, tombol Perangkat untuk ganti mic/speaker.
+
+## 18 Des 2026 malam — pengumuman suara pindah ke podium Area Presentasi
+
+- Lingkaran kuning titik pengumuman dekat spawn dihapus. Zona pengumuman
+  suara sekarang persegi podium/panggung cokelat panjang Area Presentasi
+  di sisi kiri denah (x 0,3–2,9, z 17,5–25,5), label UI
+  "Podium Area Presentasi".
+- Podium tidak lagi padat: avatar bisa jalan naik ke atasnya dan tampil
+  terangkat setinggi permukaan podium (0,37) di layar sendiri maupun
+  orang lain (halus, bukan lompat). Penanda visual: bidang + bingkai
+  kuning berdenyut di permukaan podium, label memanjang di atasnya, dan
+  tiang corong kecil di pojok podium.
+- Validasi server mengikuti zona podium: pengumuman suara ditolak di
+  luar podium (termasuk di lingkaran lama) dan bila mic mati; aturan
+  lain tetap (satu sekaligus, maks 30 detik, cooldown 60 detik, audit).
+- Verifikasi: `cargo test` 130 unit + 15 integrasi lolos (tes baru:
+  podium bisa dinaiki, zona = persegi podium, lingkaran lama ditolak;
+  tes pengumuman suara jalan sungguhan ke podium), `cargo clippy
+  --all-targets` bersih, `cargo fmt --check` bersih, `npm run build`
+  lolos. Belum terverifikasi visual di browser sungguhan (naik podium,
+  penanda, label) dan suara dua orang.
+- Cara mencoba: deploy seperti biasa, jalan ke Area Presentasi di kiri
+  denah, naik ke panggung cokelat, kartu aksi "Podium Area Presentasi"
+  muncul, nyalakan mic lalu "Mulai pengumuman suara".

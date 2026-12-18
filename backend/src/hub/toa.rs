@@ -79,22 +79,22 @@ impl Hub {
         self.start_toa(id, "text", text.clone(), now, ("toa", text))
     }
 
-    /// Pengumuman suara dari lingkaran titik pengumuman di denah. Aturan sama
+    /// Pengumuman suara dari podium Area Presentasi. Aturan sama
     /// dengan toa teks (satu sekaligus, maks 30 detik, cooldown 60 detik,
-    /// audit, admin bisa mematikan), plus: harus berdiri di lingkaran dan
+    /// audit, admin bisa mematikan), plus: harus berdiri di podium dan
     /// mic menyala. Suara disiarkan ke semua orang online lewat jalur toa
     /// yang sama (peer space tetap terhubung, volume percakapan diturunkan
     /// di klien selama pengumuman).
     pub(super) fn handle_announce(&mut self, id: PlayerId, now: Instant) -> Outbox {
         let Some(spot) = self.world.announce_spot.clone() else {
-            return err(id, "Titik pengumuman belum diatur di denah ini.");
+            return err(id, "Podium pengumuman belum diatur di denah ini.");
         };
         let p = &self.players[&id];
         if !spot.contains(p.x, p.z) {
             return err(
                 id,
                 &format!(
-                    "Berdiri dulu di lingkaran {} untuk mengumumkan dengan suara.",
+                    "Naik dulu ke {} untuk mengumumkan dengan suara.",
                     spot.label
                 ),
             );
@@ -346,10 +346,15 @@ mod tests {
     #[test]
     fn voice_announce_requires_spot_and_mic_and_is_audited() {
         let mut s = setup(2);
-        // Di luar lingkaran: ditolak.
+        // Di luar podium (termasuk lingkaran lama dekat spawn): ditolak.
         assert!(has_error(&s.send(1, ClientMsg::Announce), 1));
-        // Jalan ke titik pengumuman (52.5, 24.5) dari spawn timur.
         s.walk(1, &[(52.5, 24.5)]);
+        assert!(
+            has_error(&s.send(1, ClientMsg::Announce), 1),
+            "lingkaran lama mati"
+        );
+        // Jalan lewat lorong ke podium Area Presentasi lalu naik ke atasnya.
+        s.walk(1, &[(48.0, 18.25), (1.6, 18.25), (1.6, 21.5)]);
         // Mic mati: ditolak.
         assert!(has_error(&s.send(1, ClientMsg::Announce), 1));
         s.send(

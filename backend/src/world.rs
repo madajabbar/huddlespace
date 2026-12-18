@@ -205,25 +205,30 @@ impl Furniture {
     }
 }
 
-/// Titik pengumuman suara: lingkaran kecil di denah. Berdiri di dalamnya
-/// membuka mode pengumuman suara sekantor (seperti toa, tapi ngomong).
+/// Podium pengumuman suara: persegi panggung Area Presentasi di sisi kiri
+/// denah. Naik/berdiri di atasnya membuka mode pengumuman suara sekantor
+/// (seperti toa, tapi ngomong). `height` = tinggi permukaan podium untuk
+/// tampilan avatar di klien.
 #[derive(Debug, Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AnnounceSpot {
     pub x: f64,
     pub z: f64,
-    pub r: f64,
+    pub w: f64,
+    pub d: f64,
+    #[serde(default)]
+    pub height: f64,
     #[serde(default = "default_announce_label")]
     pub label: String,
 }
 
 fn default_announce_label() -> String {
-    "Titik Pengumuman".into()
+    "Podium Area Presentasi".into()
 }
 
 impl AnnounceSpot {
     pub fn contains(&self, x: f64, z: f64) -> bool {
-        (x - self.x).powi(2) + (z - self.z).powi(2) <= self.r * self.r
+        x >= self.x && x <= self.x + self.w && z >= self.z && z <= self.z + self.d
     }
 }
 
@@ -913,7 +918,7 @@ mod tests {
         let w = World::load_embedded();
         let desk = w.furniture.iter().find(|f| f.kind == "desk").unwrap();
         assert!(w.is_blocked(desk.x + desk.w / 2.0, desk.z + desk.d / 2.0, &[]));
-        for kind in ["sofa", "counter", "stage", "meeting-table"] {
+        for kind in ["sofa", "counter", "meeting-table"] {
             let f = w.furniture.iter().find(|f| f.kind == kind).unwrap();
             assert!(f.collide, "{kind} harus padat");
             assert!(w.is_blocked(f.x + f.w / 2.0, f.z + f.d / 2.0, &[]));
@@ -945,6 +950,26 @@ mod tests {
         assert!(w.is_blocked(cx, cz, &[]));
         assert!(!w.segment_blocked_hard(cx, desk.z - 0.5, cx, desk.z + desk.d + 0.5, &[]));
         assert!(w.solids.len() == w.hard_solids.len() + w.low_solids.len());
+    }
+
+    #[test]
+    fn announce_spot_is_presentation_stage_and_walkable() {
+        let w = World::load_embedded();
+        let spot = w.announce_spot.as_ref().expect("podium pengumuman");
+        assert_eq!(spot.label, "Podium Area Presentasi");
+        let stage = w.furniture.iter().find(|f| f.kind == "stage").unwrap();
+        assert!(!stage.collide, "podium harus bisa dinaiki");
+        // Zona pengumuman = persegi podium persis.
+        assert_eq!(
+            (spot.x, spot.z, spot.w, spot.d),
+            (stage.x, stage.z, stage.w, stage.d)
+        );
+        let (cx, cz) = (stage.x + stage.w / 2.0, stage.z + stage.d / 2.0);
+        assert!(spot.contains(cx, cz));
+        assert!(!w.is_blocked(cx, cz, &[]), "tengah podium tidak terhalang");
+        // Lingkaran lama dekat spawn bukan lagi zona pengumuman.
+        assert!(!spot.contains(52.5, 24.5));
+        assert!(!spot.contains(w.spawn.x, w.spawn.z));
     }
 
     #[test]

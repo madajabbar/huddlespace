@@ -285,37 +285,46 @@ export class Office {
     }
     // Dekorasi neon.
     for (const dc of world.decor || []) if (dc.type === 'neon') this.buildNeon(dc);
-    // Lingkaran titik pengumuman suara.
-    this.announceRing = null;
+    // Penanda podium pengumuman suara (panggung Area Presentasi): bidang
+    // menyala + bingkai kuning di permukaan podium dan label memanjang.
+    this.announceMarker = null;
     const spot = world.announceSpot;
     if (spot) {
       const g = new THREE.Group();
-      g.position.set(spot.x, 0, spot.z);
-      const disc = new THREE.Mesh(
-        new THREE.CircleGeometry(spot.r, 48),
-        new THREE.MeshBasicMaterial({ color: '#ffd36e', transparent: true, opacity: 0.16, depthWrite: false }),
+      const cx = spot.x + spot.w / 2, cz = spot.z + spot.d / 2;
+      const topY = (spot.height || 0.37) + 0.015;
+      const glow = new THREE.Mesh(
+        new THREE.PlaneGeometry(spot.w - 0.12, spot.d - 0.12),
+        new THREE.MeshBasicMaterial({ color: '#ffd36e', transparent: true, opacity: 0.18, depthWrite: false }),
       );
-      disc.rotation.x = -Math.PI / 2;
-      disc.position.y = 0.02;
-      disc.renderOrder = 2;
-      g.add(disc);
-      const ring = new THREE.Mesh(
-        new THREE.RingGeometry(spot.r - 0.09, spot.r, 48),
-        new THREE.MeshBasicMaterial({ color: '#ffd36e', transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false }),
-      );
-      ring.rotation.x = -Math.PI / 2;
-      ring.position.y = 0.025;
-      ring.renderOrder = 3;
-      g.add(ring);
-      this.announceRing = ring;
-      const lbl = labelPlane(`📢 ${(spot.label || 'Titik Pengumuman').toUpperCase()}`, 0.34,
+      glow.rotation.x = -Math.PI / 2;
+      glow.position.set(cx, topY, cz);
+      glow.renderOrder = 2;
+      g.add(glow);
+      const frameMat = new THREE.MeshBasicMaterial({ color: '#ffd36e', transparent: true, opacity: 0.95, depthWrite: false });
+      const t = 0.09;
+      for (const [w, d, x, z] of [
+        [spot.w, t, cx, spot.z + t / 2],
+        [spot.w, t, cx, spot.z + spot.d - t / 2],
+        [t, spot.d, spot.x + t / 2, cz],
+        [t, spot.d, spot.x + spot.w - t / 2, cz],
+      ]) {
+        const bar = new THREE.Mesh(new THREE.PlaneGeometry(w, d), frameMat);
+        bar.rotation.x = -Math.PI / 2;
+        bar.position.set(x, topY + 0.005, z);
+        bar.renderOrder = 3;
+        g.add(bar);
+      }
+      this.announceMarker = frameMat;
+      const lbl = labelPlane(`📢 ${(spot.label || 'Podium Area Presentasi').toUpperCase()}`, 0.34,
         { font: '800 48px Segoe UI, system-ui, sans-serif', color: 'rgba(255,211,110,.95)' });
-      lbl.rotation.x = -Math.PI / 2;
-      lbl.position.y = 0.03;
+      lbl.rotation.set(-Math.PI / 2, 0, Math.PI / 2);
+      lbl.position.set(cx, topY + 0.01, cz);
+      lbl.renderOrder = 3;
       g.add(lbl);
-      // Tiang + corong kecil penanda.
-      cyl(g, 0.035, 1.5, mat('#8a6a3b'), spot.r - 0.15, 0.75, 0);
-      const horn = cyl(g, 0.09, 0.34, mat('#ffd36e', { emissive: '#ffcf7a', emissiveIntensity: 0.7 }), spot.r - 0.15, 1.62, 0, 0.2);
+      // Tiang + corong kecil di pojok podium sebagai penanda dari jauh.
+      cyl(g, 0.035, 1.5, mat('#8a6a3b'), spot.x + spot.w - 0.25, topY + 0.75, spot.z + 0.35);
+      const horn = cyl(g, 0.09, 0.34, mat('#ffd36e', { emissive: '#ffcf7a', emissiveIntensity: 0.7 }), spot.x + spot.w - 0.25, topY + 1.62, spot.z + 0.35, 0.2);
       horn.rotation.z = Math.PI / 2.4;
       R.add(g);
     }
@@ -595,10 +604,8 @@ export class Office {
   }
 
   animate(t) {
-    if (this.announceRing) {
-      const s = 1 + Math.sin(t * 3.2) * 0.045;
-      this.announceRing.scale.set(s, s, 1);
-      this.announceRing.material.opacity = 0.75 + Math.sin(t * 3.2) * 0.25;
+    if (this.announceMarker) {
+      this.announceMarker.opacity = 0.7 + Math.sin(t * 3.2) * 0.3;
     }
     for (const v of this.doorLocks.values()) {
       if (!v.group.visible) continue;

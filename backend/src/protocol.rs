@@ -115,7 +115,7 @@ pub enum ClientMsg {
         text: String,
     },
     /// Mulai pengumuman SUARA sekantor. Server memvalidasi pengirim berdiri
-    /// di lingkaran titik pengumuman dan mic-nya menyala.
+    /// di podium Area Presentasi dan mic-nya menyala.
     Announce,
     /// Hentikan toa. `id` diisi admin untuk mematikan toa orang lain.
     ToaStop {
@@ -208,7 +208,7 @@ pub struct ToaView {
     pub id: PlayerId,
     pub name: String,
     pub text: String,
-    /// "text" (toa tulisan) | "voice" (pengumuman suara dari titik pengumuman)
+    /// "text" (toa tulisan) | "voice" (pengumuman suara dari podium Area Presentasi)
     pub kind: String,
     /// Sisa waktu toa (detik).
     pub secs_left: f64,
