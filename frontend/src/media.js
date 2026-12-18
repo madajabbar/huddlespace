@@ -245,15 +245,12 @@ export class MediaMesh {
   }
 
   /**
-   * Redam osilasi auto-exposure (terang-redup bergantian tiap ~0,45 detik di
-   * bawah lampu ruangan, terbukti dari rekaman layar Mada 18 Des 2026) dengan
-   * constraint lanjutan yang didukung perangkat:
-   * - powerLineFrequency 50 (listrik Indonesia 50 Hz) bila didukung, supaya
-   *   waktu exposure selaras kedip lampu;
-   * - exposureMode manual HANYA bila didukung DAN exposureTime saat ini
-   *   terbaca dari getSettings() serta berada dalam rentang capabilities,
-   *   dikunci pada nilai saat ini itu (bukan tebakan) supaya gambar tidak
-   *   gelap total. Bila ragu, manual tidak dipasang.
+   * Selaraskan kamera dengan kedip lampu ruangan tanpa mengunci exposure:
+   * hanya powerLineFrequency 50 (listrik Indonesia 50 Hz) bila didukung
+   * capabilities, supaya waktu exposure selaras kedip lampu. Exposure
+   * dibiarkan otomatis sepenuhnya — penguncian exposure manual pada
+   * commit 59c8d12 membuat gambar kamera Mada gelap banget (18 Des 2026),
+   * jadi jangan pernah mengunci exposure secara manual di sini.
    * Semua kegagalan ditelan: kamera tetap jalan dengan 25 fps tetap.
    */
   async stabilizeExposure(track) {
@@ -265,25 +262,14 @@ export class MediaMesh {
       if (Array.isArray(plf) ? plf.includes(50) : plf != null) {
         advanced.powerLineFrequency = 50;
       }
-      const modes = caps.exposureMode;
-      const et = caps.exposureTime;
-      const cur = track.getSettings ? track.getSettings().exposureTime : null;
-      if (
-        Array.isArray(modes) && modes.includes('manual') &&
-        et && typeof et.min === 'number' && typeof et.max === 'number' &&
-        typeof cur === 'number' && cur >= et.min && cur <= et.max && cur > 0
-      ) {
-        advanced.exposureMode = 'manual';
-        advanced.exposureTime = cur;
-      }
       if (!Object.keys(advanced).length) {
-        console.info('[HuddleSpace] kamera: tidak ada constraint exposure lanjutan yang didukung perangkat');
+        console.info('[HuddleSpace] kamera: powerLineFrequency tidak didukung perangkat, exposure otomatis apa adanya');
         return;
       }
       await track.applyConstraints({ advanced: [advanced] });
-      console.info('[HuddleSpace] kamera: constraint exposure diterapkan', advanced, track.getSettings ? track.getSettings() : {});
+      console.info('[HuddleSpace] kamera: powerLineFrequency diterapkan, exposure tetap otomatis', advanced);
     } catch (e) {
-      console.info('[HuddleSpace] kamera: constraint exposure gagal diterapkan, lanjut apa adanya', e && e.name);
+      console.info('[HuddleSpace] kamera: powerLineFrequency gagal diterapkan, lanjut apa adanya', e && e.name);
     }
   }
 

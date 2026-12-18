@@ -1025,3 +1025,19 @@ Brief: `BRIEF-ADMIN-KAMERA.md`. Tiga hal dari uji langsung Mada.
   perbaikan ini (refresh halaman, nyalakan kamera, amati tile sendiri dan
   console.info constraint exposure). Verifikasi akhir menunggu itu.
 
+
+## Kamera gelap setelah kunci exposure manual — dicabut (18 Des 2026)
+
+- Setelah commit 59c8d12 denyut opacity tile sembuh (Mada mengonfirmasi
+  tile tidak lagi berdenyut), tetapi Mada melaporkan kameranya sekarang
+  GELAP BANGET.
+- Penyebab: tambahan `stabilizeExposure()` di commit yang sama mengunci
+  exposure manual pada nilai exposureTime saat track baru didapat, sebelum
+  auto-exposure sempat menyesuaikan cahaya ruangan, sehingga gambar
+  terkunci gelap.
+- Perbaikan: penguncian exposure manual dicabut sepenuhnya — aplikasi
+  tidak pernah lagi memasang exposure manual. Yang dipertahankan hanya
+  `powerLineFrequency: 50` bila didukung capabilities (tidak menggelapkan)
+  dan frameRate 25 tetap; exposure dibiarkan otomatis sepenuhnya.
+- Belum terverifikasi: kecerahan kamera sungguhan Mada setelah perbaikan
+  ini (refresh halaman, nyalakan kamera). Verifikasi akhir menunggu itu.
