@@ -61,6 +61,7 @@ export class Toolbar {
       this.mediaShareBtn,
       this.gameBtn,
       tool('🎨', 'Avatar', () => on.avatar()),
+      tool('⚙️', 'Perangkat', () => on.devices(), { title: 'Setting mikrofon, speaker, dan kamera' }),
       isAdmin ? tool('🛠️', 'Admin', () => on.admin()) : null,
       tool('🚪', 'Keluar', () => on.logout()));
     this.wrap = h('div', { class: 'hud hud-bottom' }, this.emoteMenu, this.statusMenu, bar);

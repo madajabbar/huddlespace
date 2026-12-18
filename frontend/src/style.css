@@ -609,3 +609,8 @@ canvas.boxing { cursor: crosshair; }
 .ms-form{flex-basis:100%;display:grid;gap:8px}
 .ms-row{display:flex;gap:8px}
 .ms-row input{flex:1;min-width:0}
+
+/* Setting perangkat */
+.device-modal{max-width:520px}
+.device-body{display:grid;gap:14px}
+.device-select{width:100%;padding:10px;border-radius:10px}

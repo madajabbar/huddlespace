@@ -45,6 +45,112 @@ export class MediaMesh {
     this._actx = null;
     this._meters = new Map(); // id -> { streamId, source, analyser, buf, on, quietSince }
     this.speaking = new Set();
+    // Pilihan perangkat tersimpan (berlaku tanpa reload).
+    this.devices = { micId: '', camId: '', speakerId: '' };
+    try { Object.assign(this.devices, JSON.parse(localStorage.getItem('hs_devices') || '{}')); } catch { /* abaikan */ }
+    this.speakerId = this.devices.speakerId || '';
+    if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) {
+      navigator.mediaDevices.addEventListener('devicechange', () => this.onChange());
+    }
+  }
+
+  saveDevices() {
+    this.speakerId = this.devices.speakerId || '';
+    try { localStorage.setItem('hs_devices', JSON.stringify(this.devices)); } catch { /* abaikan */ }
+  }
+
+  /** Daftar perangkat per jenis. Label bisa kosong sebelum izin diberikan. */
+  async listDevices() {
+    const out = { audioinput: [], audiooutput: [], videoinput: [] };
+    if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return out;
+    const list = await navigator.mediaDevices.enumerateDevices();
+    for (const d of list) if (out[d.kind]) out[d.kind].push(d);
+    return out;
+  }
+
+  get speakerSupported() {
+    return typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype;
+  }
+
+  /** Terapkan pilihan speaker ke semua elemen audio peer. */
+  async applySpeaker() {
+    if (!this.speakerSupported) return false;
+    for (const p of this.peers.values()) {
+      for (const el of p.audioEls.values()) {
+        try { await el.setSinkId(this.speakerId || ''); } catch { /* perangkat hilang: abaikan */ }
+      }
+    }
+    return true;
+  }
+
+  async setSpeaker(deviceId) {
+    this.devices.speakerId = deviceId || '';
+    this.saveDevices();
+    return this.applySpeaker();
+  }
+
+  async _micTrack() {
+    const base = { echoCancellation: true, noiseSuppression: true, autoGainControl: true };
+    const id = this.devices.micId;
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ audio: id ? { ...base, deviceId: { exact: id } } : base });
+      return s.getAudioTracks()[0];
+    } catch (e) {
+      if (id && (e.name === 'OverconstrainedError' || e.name === 'NotFoundError')) {
+        // Mic pilihan sudah tidak ada: pakai bawaan, lupakan pilihan lama.
+        this.devices.micId = '';
+        this.saveDevices();
+        const s = await navigator.mediaDevices.getUserMedia({ audio: base });
+        return s.getAudioTracks()[0];
+      }
+      throw e;
+    }
+  }
+
+  async _camTrack() {
+    // Constraint kamera TIDAK diubah (pelajaran kamera gelap 18 Des):
+    // 640x360 ideal, frameRate ideal 20 maks 30, tanpa applyConstraints.
+    // Hanya deviceId pilihan pengguna yang ditambahkan.
+    const base = { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 20, max: 30 } };
+    const id = this.devices.camId;
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ video: id ? { ...base, deviceId: { exact: id } } : base });
+      return s.getVideoTracks()[0];
+    } catch (e) {
+      if (id && (e.name === 'OverconstrainedError' || e.name === 'NotFoundError')) {
+        this.devices.camId = '';
+        this.saveDevices();
+        const s = await navigator.mediaDevices.getUserMedia({ video: base });
+        return s.getVideoTracks()[0];
+      }
+      throw e;
+    }
+  }
+
+  /** Ganti mic (berlaku langsung; track diganti di semua peer + toa). */
+  async switchMic(deviceId) {
+    this.devices.micId = deviceId || '';
+    this.saveDevices();
+    if (!this.mic) return;
+    const track = await this._micTrack();
+    if (!track) throw noDevice('mikrofon');
+    const old = this.mic;
+    this.mic = track;
+    this.updateSenders();
+    if (old) old.stop();
+  }
+
+  /** Ganti kamera (berlaku langsung; track diganti di semua peer). */
+  async switchCam(deviceId) {
+    this.devices.camId = deviceId || '';
+    this.saveDevices();
+    if (!this.cam) return;
+    const track = await this._camTrack();
+    if (!track) throw noDevice('kamera');
+    const old = this.cam;
+    this.cam = track;
+    this.updateSenders();
+    if (old) old.stop();
   }
 
   _audioCtx() {
@@ -212,6 +318,7 @@ export class MediaMesh {
     el.autoplay = true;
     el.volume = this.duck != null && peer.id !== this.duck ? 0.3 : 1;
     el.srcObject = stream;
+    if (this.speakerId && el.setSinkId) el.setSinkId(this.speakerId).catch(() => {});
     this.audioBox.append(el);
     peer.audioEls.set(stream.id, el);
     el.play().catch(() => { this.audioBlocked = true; this.onChange(); });
@@ -301,8 +408,7 @@ export class MediaMesh {
     if (on) {
       if (!this.secure) throw new Error(INSECURE_MSG);
       await this.ensureDevice('audioinput');
-      const s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
-      const track = s.getAudioTracks()[0];
+      const track = await this._micTrack();
       if (!track) throw noDevice('mikrofon');
       if (this.mic) this.mic.stop();
       this.mic = track;
@@ -322,8 +428,7 @@ export class MediaMesh {
       // setelah track didapat - itu membuat gambar kamera Mada gelap
       // banget. Denyut terang-redup dulu akarnya opacity tile
       // (mediaUi.js), bukan constraint kamera, jadi jangan diubah lagi.
-      const s = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 20, max: 30 } } });
-      const track = s.getVideoTracks()[0];
+      const track = await this._camTrack();
       if (!track) throw noDevice('kamera');
       if (this.cam) this.cam.stop();
       this.cam = track;

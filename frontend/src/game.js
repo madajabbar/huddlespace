@@ -24,6 +24,7 @@ import { ToaUi } from './ui/toaUi.js';
 import { GamesUi } from './ui/gamesUi.js';
 import { ProfilePopup } from './ui/profile.js';
 import { MediashareUi } from './ui/mediashare.js';
+import { openDeviceSettings } from './ui/deviceSettings.js';
 import { openAvatarEditor } from './ui/avatarEditor.js';
 import { openEmailDialog } from './ui/emailUi.js';
 import { openAdmin } from './ui/admin.js';
@@ -248,6 +249,11 @@ export class Game {
         dance: () => this.toggleDance(),
         status: (s) => this.net.send({ t: 'status', status: s }),
         avatar: () => this.openAvatar(),
+        devices: () => openDeviceSettings(this.media, {
+          toast: (m) => this.hud.toast(m),
+          onSwitched: () => { this.syncToaSenders(); this.mediaDirty = true; this.applySpeakerToa(); },
+          focusScene: () => this.focusScene(),
+        }),
         toa: () => this.openToa(),
         mediashare: () => {
           if (!this.space || this.space.kind === 'open') {
@@ -1165,6 +1171,13 @@ export class Game {
     return this._toaCarrier;
   }
 
+  /** Speaker pilihan juga berlaku untuk suara pengumuman. */
+  applySpeakerToa() {
+    if (this.toaEl && this.toaEl.setSinkId) {
+      this.toaEl.setSinkId(this.media.speakerId || '').catch(() => {});
+    }
+  }
+
   playToaAudio(stream) {
     let el = this.toaEl;
     if (!el) {
@@ -1175,6 +1188,7 @@ export class Game {
       this.toaEl = el;
     }
     el.srcObject = stream;
+    this.applySpeakerToa();
     el.play().catch(() => {
       this.toaBlocked = true;
       this.toaUi.set(this.toa, { mine: this.toa && this.toa.id === this.me.id, isAdmin: !!this.me.is_admin, endAt: this.toaEndAt, blocked: true });
