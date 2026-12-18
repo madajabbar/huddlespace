@@ -1041,3 +1041,21 @@ Brief: `BRIEF-ADMIN-KAMERA.md`. Tiga hal dari uji langsung Mada.
   dan frameRate 25 tetap; exposure dibiarkan otomatis sepenuhnya.
 - Belum terverifikasi: kecerahan kamera sungguhan Mada setelah perbaikan
   ini (refresh halaman, nyalakan kamera). Verifikasi akhir menunggu itu.
+
+
+## Kamera masih gelap - constraint dikembalikan ke awal (18 Des 2026)
+
+- Screenshot Mada 11:21 WIB: tile kameranya MASIH gelap banget setelah
+  kunci exposure manual dicabut di fa87365 (yang tersisa saat itu
+  frameRate 25 tetap + powerLineFrequency 50 via applyConstraints).
+- Perbaikan: constraint kamera dikembalikan persis ke keadaan sebelum
+  rangkaian fix kamera - getUserMedia video width ideal 640, height
+  ideal 360, frameRate ideal 20 max 30 - dan seluruh
+  stabilizeExposure()/applyConstraints dihapus, termasuk
+  powerLineFrequency. Aplikasi tidak lagi menyentuh constraint kamera
+  setelah track didapat.
+- Perbaikan denyut opacity (pending boolean di mediaUi.js + kunci
+  opacity tile di style.css) tidak disentuh; itu sudah sembuh.
+- Belum terverifikasi: kecerahan kamera sungguhan Mada setelah
+  perbaikan ini (hard refresh Ctrl+Shift+R, matikan-nyalakan kamera).
+  Verifikasi akhir menunggu itu.

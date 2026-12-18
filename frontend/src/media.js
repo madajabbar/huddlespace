@@ -229,12 +229,14 @@ export class MediaMesh {
     if (on) {
       if (!this.secure) throw new Error(INSECURE_MSG);
       await this.ensureDevice('videoinput');
-      // 25 fps tetap: selaras listrik 50 Hz (Indonesia) supaya auto-exposure
-      // kamera tidak berburu terang-redup (kedat-kedut) di bawah lampu ruangan.
-      const s = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 25, max: 25 } } });
+      // Constraint kamera apa adanya seperti sebelum rangkaian fix kamera
+      // 18 Des 2026: fps tidak dikunci dan tidak ada utak-atik constraint
+      // setelah track didapat - itu membuat gambar kamera Mada gelap
+      // banget. Denyut terang-redup dulu akarnya opacity tile
+      // (mediaUi.js), bukan constraint kamera, jadi jangan diubah lagi.
+      const s = await navigator.mediaDevices.getUserMedia({ video: { width: { ideal: 640 }, height: { ideal: 360 }, frameRate: { ideal: 20, max: 30 } } });
       const track = s.getVideoTracks()[0];
       if (!track) throw noDevice('kamera');
-      await this.stabilizeExposure(track);
       if (this.cam) this.cam.stop();
       this.cam = track;
     } else if (this.cam) {
@@ -244,34 +246,6 @@ export class MediaMesh {
     this.updateSenders();
   }
 
-  /**
-   * Selaraskan kamera dengan kedip lampu ruangan tanpa mengunci exposure:
-   * hanya powerLineFrequency 50 (listrik Indonesia 50 Hz) bila didukung
-   * capabilities, supaya waktu exposure selaras kedip lampu. Exposure
-   * dibiarkan otomatis sepenuhnya — penguncian exposure manual pada
-   * commit 59c8d12 membuat gambar kamera Mada gelap banget (18 Des 2026),
-   * jadi jangan pernah mengunci exposure secara manual di sini.
-   * Semua kegagalan ditelan: kamera tetap jalan dengan 25 fps tetap.
-   */
-  async stabilizeExposure(track) {
-    try {
-      if (!track.applyConstraints) return;
-      const caps = track.getCapabilities ? track.getCapabilities() : {};
-      const advanced = {};
-      const plf = caps.powerLineFrequency;
-      if (Array.isArray(plf) ? plf.includes(50) : plf != null) {
-        advanced.powerLineFrequency = 50;
-      }
-      if (!Object.keys(advanced).length) {
-        console.info('[HuddleSpace] kamera: powerLineFrequency tidak didukung perangkat, exposure otomatis apa adanya');
-        return;
-      }
-      await track.applyConstraints({ advanced: [advanced] });
-      console.info('[HuddleSpace] kamera: powerLineFrequency diterapkan, exposure tetap otomatis', advanced);
-    } catch (e) {
-      console.info('[HuddleSpace] kamera: powerLineFrequency gagal diterapkan, lanjut apa adanya', e && e.name);
-    }
-  }
 
   /** Minta pengguna memilih layar/jendela. `onEnded` dipanggil bila dihentikan dari browser. */
   async startShare(onEnded) {
