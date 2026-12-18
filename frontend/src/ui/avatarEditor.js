@@ -7,10 +7,12 @@ import { openPhotoCrop } from './photoCrop.js';
 /**
  * photo: { url: string|null, upload(blob) → Promise<url>, remove() → Promise }
  */
-export function openAvatarEditor(current, { onSave, onClose, photo, body, onEmail, email }) {
+export function openAvatarEditor(current, { onSave, onClose, photo, body, model, onEmail, email }) {
   let draft = { ...current };
   let photoUrl = photo ? photo.url : null;
   let bodyUrl = body ? body.url : null;
+  let modelUrl = model ? model.url : null;
+  let modelInfo = '';
   const canvas = h('canvas');
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
   renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
@@ -31,6 +33,8 @@ export function openAvatarEditor(current, { onSave, onClose, photo, body, onEmai
   av.root.rotation.y = Math.PI; // hadap kamera
   if (photoUrl) av.setPhoto(photoUrl);
   if (bodyUrl) av.setBodyImage(bodyUrl);
+  av.onModelError = (msg) => { err.textContent = msg; };
+  if (modelUrl) av.setModel(modelUrl);
   scene.add(av.root);
 
   const rebuild = () => {
@@ -69,6 +73,29 @@ export function openAvatarEditor(current, { onSave, onClose, photo, body, onEmai
       refresh();
     } catch (e) { err.textContent = e.message; }
   });
+  const modelInput = h('input', { type: 'file', accept: '.glb,.vrm,model/gltf-binary', style: { display: 'none' } });
+  modelInput.addEventListener('change', async () => {
+    const f = modelInput.files && modelInput.files[0];
+    modelInput.value = '';
+    if (!f || !model) return;
+    err.textContent = '';
+    if (!/\.(glb|vrm)$/i.test(f.name)) { err.textContent = 'Format model tidak didukung. Pakai file .glb atau .vrm.'; return; }
+    if (f.size > 50 * 1024 * 1024) { err.textContent = 'Model 3D terlalu besar: maksimal 50 MB.'; return; }
+    try {
+      const head = new Uint8Array(await f.slice(0, 4).arrayBuffer());
+      if (String.fromCharCode(...head) !== 'glTF') {
+        err.textContent = 'File ini bukan GLB/VRM yang sah (tanda glTF tidak ditemukan).';
+        return;
+      }
+      modelInfo = 'Mengunggah & mengoptimasi model…';
+      refresh();
+      const r = await model.upload(f);
+      modelUrl = r.url;
+      modelInfo = r.info || '';
+      av.setModel(modelUrl);
+      refresh();
+    } catch (e) { modelInfo = ''; err.textContent = e.message; refresh(); }
+  });
   const refresh = () => {
     groups.innerHTML = '';
     if (photo) {
@@ -94,6 +121,18 @@ export function openAvatarEditor(current, { onSave, onClose, photo, body, onEmai
               try { await body.remove(); bodyUrl = null; av.setBodyImage(null); refresh(); } catch (e) { err.textContent = e.message; }
             } }, '↩️ Kembali ke avatar bawaan') : null,
             h('div', { class: 'note' }, 'PNG transparan paling bagus (JPG/WebP juga bisa), maks 4 MB. Gambar menggantikan badan chibi sebagai sprite, tersimpan per akun dan terlihat semua orang.')))));
+    }
+    if (model) {
+      groups.append(h('div', { class: 'opt-group photo-group' }, h('h4', {}, 'Avatar 3D (GLB/VRM)'),
+        h('div', { class: 'photo-row' },
+          h('div', { class: 'photo-thumb empty' }, modelUrl ? '🧊' : '🗿'),
+          h('div', { class: 'photo-actions' },
+            h('button', { class: 'chip', onclick: () => modelInput.click() }, modelUrl ? '🧊 Ganti model 3D' : '🧊 Unggah model 3D'),
+            modelUrl ? h('button', { class: 'chip', onclick: async () => {
+              err.textContent = '';
+              try { await model.remove(); modelUrl = null; modelInfo = ''; av.setModel(null); refresh(); } catch (e) { err.textContent = e.message; }
+            } }, '↩️ Kembali ke avatar bawaan/gambar') : null,
+            h('div', { class: 'note' }, modelInfo || 'File .glb/.vrm maks 50 MB. Server memperkecil tekstur ke maks 1024 px; model menggantikan badan chibi/gambar, tersimpan per akun dan terlihat semua orang. Animasi idle/walk/run dipakai bila ada di model.')))));
     }
     const sw = (title, field, colors) => h('div', { class: 'opt-group' }, h('h4', {}, title),
       h('div', { class: 'swatches' }, ...colors.map((c) => h('button', {
@@ -139,7 +178,7 @@ export function openAvatarEditor(current, { onSave, onClose, photo, body, onEmai
   });
   const preview = h('div', { class: 'preview' }, canvas);
   const modal = h('div', { class: 'modal' },
-    fileInput, bodyInput,
+    fileInput, bodyInput, modelInput,
     h('h2', {}, 'Kustom karakter'),
     h('p', { class: 'sub' }, 'Pilihanmu tersimpan di akun dan langsung terlihat oleh semua orang.'),
     h('div', { class: 'editor' }, preview, groups),

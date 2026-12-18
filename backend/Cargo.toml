@@ -11,6 +11,7 @@ axum-server = { version = "0.9", features = ["tls-rustls-ring"] }
 dotenvy = "0.15.7"
 futures-util = "0.3.34"
 hex = "0.4.3"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "ring"] }
 rusqlite = { version = "0.44.0", features = ["bundled"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }

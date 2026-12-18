@@ -379,6 +379,7 @@ mod tests {
                 is_admin: false,
                 photo: None,
                 body_avatar: None,
+                model_avatar: None,
             },
             t.t,
         );

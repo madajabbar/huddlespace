@@ -36,6 +36,7 @@ use crate::{
     db::{CreateUserError, Db, EmailError, SetAdminError, UserRow},
     hub::{GridError, Hub, JoinInfo, Outbox},
     mail::{self, Mailer},
+    model,
     protocol::{ClientMsg, ServerMsg},
     space::PlayerId,
     world::WorldDef,
@@ -47,6 +48,8 @@ const WS_MAX_MESSAGE: usize = 64 * 1024;
 pub const PHOTO_MAX_BYTES: usize = 2 * 1024 * 1024;
 pub const BODY_AVATAR_MAX_BYTES: usize = 4 * 1024 * 1024;
 pub const MEDIASHARE_IMAGE_MAX_BYTES: usize = 5 * 1024 * 1024;
+/// Avatar 3D GLB/VRM: maks 50 MB sebelum optimasi server.
+pub const MODEL_AVATAR_MAX_BYTES: usize = 50 * 1024 * 1024;
 
 /// Hub + koneksi aktif di bawah satu kunci, supaya urutan pesan konsisten.
 pub struct Presence {
@@ -157,6 +160,13 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/api/body-avatars/{file}", get(get_body_avatar))
         .route(
+            "/api/me/model-avatar",
+            post(upload_model_avatar)
+                .delete(delete_model_avatar)
+                .layer(axum::extract::DefaultBodyLimit::max(MODEL_AVATAR_MAX_BYTES)),
+        )
+        .route("/api/model-avatars/{file}", get(get_model_avatar))
+        .route(
             "/api/mediashare/image",
             post(upload_mediashare_image).layer(axum::extract::DefaultBodyLimit::max(
                 MEDIASHARE_IMAGE_MAX_BYTES,
@@ -219,6 +229,7 @@ fn user_json(u: &UserRow) -> serde_json::Value {
         "avatar": Avatar::from_db(u.avatar_json.as_deref()),
         "photo": u.photo,
         "body_avatar": u.body_avatar,
+        "model_avatar": u.model_avatar,
         "email": u.email,
         "need_email": u.email.is_none(),
     })
@@ -1627,6 +1638,202 @@ async fn get_body_avatar(
     }
 }
 
+// ---------- avatar 3D GLB/VRM ----------
+
+fn model_avatars_dir(state: &AppState) -> std::path::PathBuf {
+    state.config.data_dir.join("model-avatars")
+}
+
+/// Nama file model yang sah: `<id>-<16 hex>.glb|vrm` (tanpa path).
+pub fn valid_model_name(name: &str) -> bool {
+    let Some((stem, ext)) = name.rsplit_once('.') else {
+        return false;
+    };
+    let Some((uid, rand)) = stem.split_once('-') else {
+        return false;
+    };
+    matches!(ext, "glb" | "vrm")
+        && !uid.is_empty()
+        && uid.len() <= 12
+        && uid.bytes().all(|b| b.is_ascii_digit())
+        && rand.len() == 16
+        && rand
+            .bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+}
+
+/// File lama tidak dihapus: dipindah ke `model-avatars/removed/`.
+fn retire_model_avatar(state: &AppState, name: &str) {
+    if !valid_model_name(name) {
+        return;
+    }
+    let dir = model_avatars_dir(state);
+    let removed = dir.join("removed");
+    if let Err(e) = std::fs::create_dir_all(&removed)
+        .and_then(|_| std::fs::rename(dir.join(name), removed.join(name)))
+    {
+        tracing::warn!("memindah avatar 3D lama {name} gagal: {e}");
+    }
+}
+
+async fn upload_model_avatar(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let Some((u, _)) = current_user(&state, &headers) else {
+        return api_error(StatusCode::UNAUTHORIZED, "belum masuk");
+    };
+    if body.is_empty() {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "Filenya kosong. Pilih file model .glb atau .vrm.",
+        );
+    }
+    if body.len() > MODEL_AVATAR_MAX_BYTES {
+        return api_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "Model 3D terlalu besar: maksimal 50 MB. Kecilkan dulu modelnya, lalu unggah lagi.",
+        );
+    }
+    // Ekstensi dari nama file klien; isi tetap divalidasi magic bytes glTF
+    // di model::process_glb (bukan hanya ekstensi).
+    let file_name = headers
+        .get("x-file-name")
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let ext = if file_name.ends_with(".vrm") {
+        "vrm"
+    } else if file_name.ends_with(".glb") {
+        "glb"
+    } else {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "Format model tidak didukung. Pakai file .glb atau .vrm.",
+        );
+    };
+    let original_bytes = body.len();
+    // Optimasi CPU-berat (dekode tekstur 4096 dsb.) di luar runtime async.
+    let processed = match tokio::task::spawn_blocking(move || model::process_glb(&body)).await {
+        Ok(Ok(p)) => p,
+        Ok(Err(msg)) => return api_error(StatusCode::BAD_REQUEST, &msg),
+        Err(e) => {
+            tracing::error!("optimasi avatar 3D gagal: {e}");
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "gagal memproses model 3D",
+            );
+        }
+    };
+    let stored_bytes = processed.bytes.len();
+    let name = format!("{}-{:016x}.{ext}", u.id, rand_u64());
+    let dir = model_avatars_dir(&state);
+    if let Err(e) = std::fs::create_dir_all(&dir)
+        .and_then(|_| std::fs::write(dir.join(&name), &processed.bytes))
+    {
+        tracing::error!("simpan avatar 3D gagal: {e}");
+        return api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "gagal menyimpan avatar 3D",
+        );
+    }
+    match state.db.set_model_avatar(u.id, Some(&name)) {
+        Ok(old) => {
+            if let Some(old) = old {
+                retire_model_avatar(&state, &old);
+            }
+        }
+        Err(e) => {
+            tracing::error!("simpan avatar 3D (db) gagal: {e}");
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "gagal menyimpan avatar 3D",
+            );
+        }
+    }
+    let mut p = state.presence();
+    let out = p.hub.set_model_avatar(u.id, Some(name.clone()));
+    p.dispatch(out);
+    Json(json!({
+        "model_avatar": name,
+        "original_bytes": original_bytes,
+        "stored_bytes": stored_bytes,
+        "triangles": processed.triangles,
+        "textures_resized": processed.textures_resized,
+    }))
+    .into_response()
+}
+
+async fn delete_model_avatar(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    let Some((u, _)) = current_user(&state, &headers) else {
+        return api_error(StatusCode::UNAUTHORIZED, "belum masuk");
+    };
+    match state.db.set_model_avatar(u.id, None) {
+        Ok(Some(old)) => retire_model_avatar(&state, &old),
+        Ok(None) => {}
+        Err(e) => {
+            tracing::error!("hapus avatar 3D (db) gagal: {e}");
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "gagal menghapus avatar 3D",
+            );
+        }
+    }
+    let mut p = state.presence();
+    let out = p.hub.set_model_avatar(u.id, None);
+    p.dispatch(out);
+    Json(json!({ "model_avatar": null })).into_response()
+}
+
+async fn get_model_avatar(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Path(file): axum::extract::Path<String>,
+) -> Response {
+    if current_user(&state, &headers).is_none() {
+        return api_error(StatusCode::UNAUTHORIZED, "belum masuk");
+    }
+    if !valid_model_name(&file) {
+        return api_error(StatusCode::NOT_FOUND, "tidak ada");
+    }
+    // Nama file unik per versi unggahan: aman di-cache immutable; ETag
+    // untuk revalidasi murah bila cache dibersihkan sebagian.
+    let etag = format!("\"{file}\"");
+    if headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.split(',').any(|t| t.trim() == etag || t.trim() == "*"))
+    {
+        return (
+            StatusCode::NOT_MODIFIED,
+            [
+                (header::ETAG, etag),
+                (
+                    header::CACHE_CONTROL,
+                    "private, max-age=31536000, immutable".to_string(),
+                ),
+            ],
+        )
+            .into_response();
+    }
+    match std::fs::read(model_avatars_dir(&state).join(&file)) {
+        Ok(bytes) => (
+            [
+                (header::CONTENT_TYPE, "model/gltf-binary".to_string()),
+                (
+                    header::CACHE_CONTROL,
+                    "private, max-age=31536000, immutable".to_string(),
+                ),
+                (header::ETAG, etag),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(_) => api_error(StatusCode::NOT_FOUND, "tidak ada"),
+    }
+}
+
 // ---------- gambar mediashare ----------
 
 fn mediashare_dir(state: &AppState) -> std::path::PathBuf {
@@ -2028,6 +2235,7 @@ async fn run_socket(state: AppState, user: UserRow, socket: WebSocket) {
             is_admin: user.is_admin,
             photo: user.photo.clone(),
             body_avatar: user.body_avatar.clone(),
+            model_avatar: user.model_avatar.clone(),
         };
         let out = p.hub.join(info, Instant::now());
         p.dispatch(out);

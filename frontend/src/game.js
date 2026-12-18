@@ -42,6 +42,8 @@ const TOA_MAX_SECS_UI = 30; // detik (sama dengan server)
 
 const photoUrl = (name) => (name ? `/api/photos/${encodeURIComponent(name)}` : null);
 const bodyAvatarUrl = (name) => (name ? `/api/body-avatars/${encodeURIComponent(name)}` : null);
+const modelAvatarUrl = (name) => (name ? `/api/model-avatars/${encodeURIComponent(name)}` : null);
+const fmtMB = (bytes) => `${(bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} MB`;
 /** Di dalam persegi podium pengumuman? */
 const inAnnounceRect = (spot, x, z) => !!(spot && x >= spot.x && x <= spot.x + spot.w && z >= spot.z && z <= spot.z + spot.d);
 const rectDist = (r, x, z) => Math.hypot(Math.max(r.x - x, 0, x - (r.x + r.w)), Math.max(r.z - z, 0, z - (r.z + r.d)));
@@ -424,14 +426,15 @@ export class Game {
     const existing = this.players.get(p.id);
     if (existing) this.removePlayer(p.id);
     const flags = { mic: p.mic, cam: p.cam, screen: p.screen, recording: p.recording, screen_stream: p.screen_stream };
-    const av = new Avatar({ avatar: p.avatar, name: p.name, status: p.status, photo: photoUrl(p.photo), bodyImage: bodyAvatarUrl(p.body_avatar), flags: { mic: p.mic, cam: p.cam, screen: p.screen, rec: p.recording } });
+    const av = new Avatar({ avatar: p.avatar, name: p.name, status: p.status, photo: photoUrl(p.photo), bodyImage: bodyAvatarUrl(p.body_avatar), model: modelAvatarUrl(p.model_avatar), flags: { mic: p.mic, cam: p.cam, screen: p.screen, rec: p.recording },
+      onModelError: (msg) => { if (this.me && p.id === this.me.id) this.hud.toast(msg, { type: 'error', timeout: 6000 }); } });
     av.root.position.set(p.x, this.groundY(p.x, p.z), p.z);
     av.root.rotation.y = p.ry;
     av.dancing = p.dancing;
     this.scene.add(av.root);
     const rec = {
       id: p.id, name: p.name, status: p.status, avatar: p.avatar, isAdmin: p.is_admin, photo: p.photo,
-      flags, seat: p.seat, vehicle: p.vehicle, bodyAvatar: p.body_avatar,
+      flags, seat: p.seat, vehicle: p.vehicle, bodyAvatar: p.body_avatar, modelAvatar: p.model_avatar,
       x: p.x, z: p.z, ry: p.ry, av, buf: [{ t: this.now(), x: p.x, z: p.z, ry: p.ry }], speed: 0,
     };
     this.players.set(p.id, rec);
@@ -696,6 +699,12 @@ export class Game {
         const p = this.players.get(m.id);
         if (p) { p.bodyAvatar = m.body_avatar; p.av.setBodyImage(bodyAvatarUrl(m.body_avatar)); }
         if (m.id === this.me.id) this.me.body_avatar = m.body_avatar;
+        break;
+      }
+      case 'model_avatar': {
+        const p = this.players.get(m.id);
+        if (p) { p.modelAvatar = m.model_avatar; p.av.setModel(modelAvatarUrl(m.model_avatar)); }
+        if (m.id === this.me.id) this.me.model_avatar = m.model_avatar;
         break;
       }
       case 'claims':
@@ -1698,6 +1707,24 @@ export class Game {
           await api('DELETE', '/api/me/body-avatar');
           this.me.body_avatar = null;
           this.hud.toast('Avatar badan dihapus — kembali ke avatar bawaan.');
+        },
+      },
+      model: {
+        url: modelAvatarUrl(this.me.model_avatar),
+        upload: async (file) => {
+          const res = await fetch('/api/me/model-avatar', { method: 'POST', credentials: 'same-origin',
+            headers: { 'Content-Type': 'application/octet-stream', 'X-File-Name': encodeURIComponent(file.name) }, body: file });
+          const data = await res.json().catch(() => null);
+          if (!res.ok) throw new Error((data && data.error) || `Gagal mengunggah (${res.status})`);
+          this.me.model_avatar = data.model_avatar;
+          const info = `Model tersimpan: ${fmtMB(data.original_bytes)} → ${fmtMB(data.stored_bytes)} setelah optimasi server (${Number(data.triangles).toLocaleString('id-ID')} segitiga${data.textures_resized ? `, ${data.textures_resized} tekstur diperkecil` : ''}).`;
+          this.hud.toast('Avatar 3D tersimpan — badanmu sekarang model itu.');
+          return { url: modelAvatarUrl(data.model_avatar), info };
+        },
+        remove: async () => {
+          await api('DELETE', '/api/me/model-avatar');
+          this.me.model_avatar = null;
+          this.hud.toast('Avatar 3D dihapus — kembali ke avatar bawaan/gambar.');
         },
       },
     });

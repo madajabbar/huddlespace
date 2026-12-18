@@ -30,6 +30,7 @@ pub(crate) fn setup(n: i64) -> T {
                 is_admin: i == 1,
                 photo: None,
                 body_avatar: None,
+                model_avatar: None,
             },
             t,
         );

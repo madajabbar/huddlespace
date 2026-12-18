@@ -336,6 +336,35 @@ impl Api {
         let json = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
         (status, json, bytes, ct)
     }
+
+    /// Seperti `raw`, plus header permintaan tambahan dan header jawaban.
+    async fn raw_ex(
+        &self,
+        method: &str,
+        path: &str,
+        cookie: Option<&str>,
+        headers: &[(&str, &str)],
+        body: Vec<u8>,
+    ) -> (StatusCode, Value, Vec<u8>, Vec<(String, String)>) {
+        let mut req = Request::builder().method(method).uri(path);
+        if let Some(c) = cookie {
+            req = req.header(header::COOKIE, c);
+        }
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        let req = req.body(Body::from(body)).unwrap();
+        let res = self.app.clone().oneshot(req).await.unwrap();
+        let status = res.status();
+        let hdrs = res
+            .headers()
+            .iter()
+            .map(|(k, v)| (k.as_str().to_string(), v.to_str().unwrap_or("").to_string()))
+            .collect();
+        let bytes = res.into_body().collect().await.unwrap().to_bytes().to_vec();
+        let json = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
+        (status, json, bytes, hdrs)
+    }
 }
 
 /// JPEG mini yang sah secara tanda tangan (isi tidak didekode server).
@@ -434,6 +463,186 @@ async fn photo_upload_serve_replace_and_remove() {
         .raw("GET", &format!("/api/photos/{name2}"), Some(&c2), vec![])
         .await;
     assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+/// GLB mini sah: satu segitiga, tanpa tekstur.
+fn tiny_glb() -> Vec<u8> {
+    let mut bin = Vec::new();
+    for v in [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0] {
+        bin.extend_from_slice(&v.to_le_bytes());
+    }
+    for i in [0u32, 1, 2] {
+        bin.extend_from_slice(&i.to_le_bytes());
+    }
+    let root = json!({
+        "asset": {"version": "2.0"},
+        "scene": 0, "scenes": [{"nodes": [0]}], "nodes": [{"mesh": 0}],
+        "meshes": [{"primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3", "min": [0,0,0], "max": [1,1,0]},
+            {"bufferView": 1, "componentType": 5125, "count": 3, "type": "SCALAR"}
+        ],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": 36},
+            {"buffer": 0, "byteOffset": 36, "byteLength": 12}
+        ],
+        "buffers": [{"byteLength": bin.len()}]
+    });
+    let mut j = serde_json::to_vec(&root).unwrap();
+    while !j.len().is_multiple_of(4) {
+        j.push(b' ');
+    }
+    while !bin.len().is_multiple_of(4) {
+        bin.push(0);
+    }
+    let total = 12 + 8 + j.len() + 8 + bin.len();
+    let mut out = Vec::new();
+    out.extend_from_slice(b"glTF");
+    out.extend_from_slice(&2u32.to_le_bytes());
+    out.extend_from_slice(&(total as u32).to_le_bytes());
+    out.extend_from_slice(&(j.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"JSON");
+    out.extend_from_slice(&j);
+    out.extend_from_slice(&(bin.len() as u32).to_le_bytes());
+    out.extend_from_slice(b"BIN\0");
+    out.extend_from_slice(&bin);
+    out
+}
+
+#[tokio::test]
+async fn model_avatar_upload_serve_etag_replace_and_remove() {
+    let api = Api::new();
+    let (_, _, c1) = api.register("mada").await;
+    let c1 = c1.unwrap();
+    let (_, _, c2) = api.register("moona").await;
+    let c2 = c2.unwrap();
+    let glb = tiny_glb();
+
+    // Tanpa sesi ditolak.
+    let (s, ..) = api
+        .raw_ex(
+            "POST",
+            "/api/me/model-avatar",
+            None,
+            &[("x-file-name", "a.glb")],
+            glb.clone(),
+        )
+        .await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    // Ekstensi salah ditolak.
+    let (s, body, ..) = api
+        .raw_ex(
+            "POST",
+            "/api/me/model-avatar",
+            Some(&c1),
+            &[("x-file-name", "a.obj")],
+            glb.clone(),
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+    // Ekstensi benar tapi isi bukan GLB (magic bytes) ditolak.
+    let (s, body, ..) = api
+        .raw_ex(
+            "POST",
+            "/api/me/model-avatar",
+            Some(&c1),
+            &[("x-file-name", "a.vrm")],
+            b"<html>bukan model</html>".to_vec(),
+        )
+        .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{body}");
+    assert!(
+        body["error"].as_str().unwrap().contains("GLB/VRM"),
+        "{body}"
+    );
+
+    // Unggah sah (.vrm juga diterima; isinya GLB).
+    let (s, body, ..) = api
+        .raw_ex(
+            "POST",
+            "/api/me/model-avatar",
+            Some(&c1),
+            &[("x-file-name", "avatar.vrm")],
+            glb.clone(),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let name = body["model_avatar"].as_str().unwrap().to_string();
+    assert!(name.starts_with("1-") && name.ends_with(".vrm"), "{name}");
+    assert_eq!(body["original_bytes"], glb.len());
+    assert_eq!(body["triangles"], 1);
+    let (_, me, _) = api.call("GET", "/api/me", Some(&c1), None).await;
+    assert_eq!(me["user"]["model_avatar"], name.as_str());
+
+    // Orang lain yang masuk bisa memuat; ETag + immutable; 304 bila cocok.
+    let path = format!("/api/model-avatars/{name}");
+    let (s, _, bytes, hdrs) = api.raw_ex("GET", &path, Some(&c2), &[], vec![]).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(&bytes[0..4], b"glTF");
+    let get = |k: &str| hdrs.iter().find(|(n, _)| n == k).map(|(_, v)| v.clone());
+    assert_eq!(get("content-type").as_deref(), Some("model/gltf-binary"));
+    assert!(get("cache-control").unwrap().contains("immutable"));
+    let etag = get("etag").expect("etag");
+    let (s, _, bytes, _) = api
+        .raw_ex("GET", &path, Some(&c2), &[("if-none-match", &etag)], vec![])
+        .await;
+    assert_eq!(s, StatusCode::NOT_MODIFIED);
+    assert!(bytes.is_empty());
+    // Tanpa sesi / nama aneh ditolak.
+    let (s, ..) = api.raw_ex("GET", &path, None, &[], vec![]).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (s, ..) = api
+        .raw_ex(
+            "GET",
+            "/api/model-avatars/..%2Fgather.sqlite",
+            Some(&c2),
+            &[],
+            vec![],
+        )
+        .await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+
+    // Ganti model: nama baru, lama dipindah ke removed (tidak dihapus).
+    let (s, body, ..) = api
+        .raw_ex(
+            "POST",
+            "/api/me/model-avatar",
+            Some(&c1),
+            &[("x-file-name", "baru.glb")],
+            glb.clone(),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    let name2 = body["model_avatar"].as_str().unwrap().to_string();
+    assert_ne!(name, name2);
+    let (s, ..) = api.raw_ex("GET", &path, Some(&c2), &[], vec![]).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    assert!(
+        api._dir
+            .path()
+            .join("model-avatars")
+            .join("removed")
+            .join(&name)
+            .exists(),
+        "model lama di removed/"
+    );
+
+    // Hapus -> kembali bawaan/gambar; file dipindah ke removed.
+    let (s, body, ..) = api
+        .raw_ex("DELETE", "/api/me/model-avatar", Some(&c1), &[], vec![])
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(body["model_avatar"], Value::Null);
+    let (_, me, _) = api.call("GET", "/api/me", Some(&c1), None).await;
+    assert_eq!(me["user"]["model_avatar"], Value::Null);
+    assert!(
+        api._dir
+            .path()
+            .join("model-avatars")
+            .join("removed")
+            .join(&name2)
+            .exists()
+    );
 }
 
 #[tokio::test]

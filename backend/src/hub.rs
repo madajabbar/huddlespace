@@ -58,6 +58,8 @@ pub struct JoinInfo {
     pub photo: Option<String>,
     /// Nama file avatar badan (di data/body-avatars), bila dipilih.
     pub body_avatar: Option<String>,
+    /// Nama file avatar 3D GLB/VRM (di data/model-avatars), bila dipilih.
+    pub model_avatar: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -123,6 +125,7 @@ impl Player {
             screen_stream: self.screen_stream.clone(),
             photo: self.info.photo.clone(),
             body_avatar: self.info.body_avatar.clone(),
+            model_avatar: self.info.model_avatar.clone(),
             seat: self.seat.clone(),
             vehicle: self.vehicle.clone(),
         }
@@ -442,6 +445,17 @@ impl Hub {
             Some(p) => {
                 p.info.body_avatar = body_avatar.clone();
                 self.broadcast(ServerMsg::BodyAvatar { id, body_avatar }, None)
+            }
+            None => vec![],
+        }
+    }
+
+    /// Avatar 3D diganti/dihapus lewat REST; kabari semua klien.
+    pub fn set_model_avatar(&mut self, id: PlayerId, model_avatar: Option<String>) -> Outbox {
+        match self.players.get_mut(&id) {
+            Some(p) => {
+                p.info.model_avatar = model_avatar.clone();
+                self.broadcast(ServerMsg::ModelAvatar { id, model_avatar }, None)
             }
             None => vec![],
         }
@@ -1084,6 +1098,7 @@ mod tests {
                 is_admin: false,
                 photo: None,
                 body_avatar: None,
+                model_avatar: None,
             },
             s.t,
         );
@@ -1109,6 +1124,7 @@ mod tests {
                 is_admin: false,
                 photo: None,
                 body_avatar: None,
+                model_avatar: None,
             },
             s.t,
         );

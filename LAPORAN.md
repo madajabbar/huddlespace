@@ -1276,3 +1276,61 @@ suara, `4ec28d2` setting perangkat.
 - Cara mencoba: deploy seperti biasa, jalan ke Area Presentasi di kiri
   denah, naik ke panggung cokelat, kartu aksi "Podium Area Presentasi"
   muncul, nyalakan mic lalu "Mulai pengumuman suara".
+
+## 18 Des 2026 malam — avatar 3D unggahan GLB/VRM
+
+- Panel Avatar punya bagian "Avatar 3D (GLB/VRM)": unggah `.glb`/`.vrm`
+  maks 50 MB, pesan Bahasa Indonesia, pratinjau langsung di panel, dan
+  tombol kembali ke avatar bawaan/gambar. Prioritas tampilan: model 3D >
+  gambar badan > chibi bawaan; melepas model mengembalikan gambar badan
+  bila ada. Persisten per akun (migrasi DB 5, kolom `model_avatar`),
+  disiarkan ke semua klien lewat protokol `model_avatar`, orang lain
+  memuat dari server (`/api/model-avatars/<file>`, wajib login,
+  `Cache-Control: private, immutable` + ETag/304, nama file unik per
+  versi). Model lama dipindah ke `data/model-avatars/removed/`, tidak
+  dihapus.
+- Validasi server: tanda magic `glTF`, versi 2, struktur chunk, mesh
+  ada, maks 1,5 juta segitiga / 2 juta vertex / 32 tekstur. Kompresi
+  Draco/KTX2/meshopt dan buffer/tekstur eksternal ditolak dengan pesan
+  jelas. Di klien, gagal muat/rusak/terlalu berat kembali ke chibi +
+  pesan, scene tidak macet.
+- Optimasi server sungguhan sebelum disajikan (crate `image` PNG/JPEG/
+  WebP): tekstur tertanam diperkecil ke maks 1024 px dan dikode ulang
+  (JPEG bila opak, PNG bila transparan/data non-warna), gambar data-URI
+  base64 dipindah ke chunk BIN, indeks uint32 diturunkan ke uint16 bila
+  muat. Mesh TIDAK didisamasi dan tidak dikompresi Draco/meshopt —
+  jujur: model Pixal3D tetap puluhan MB karena geometrinya.
+  Terukur pada file contoh Mada (file asli tidak diubah):
+  `moona_tpose.glb` 4.865.352 → 1.879.216 byte (40.000 segitiga, 2
+  tekstur diperkecil), `zeta_final_v2.glb` 2.510.444 → 1.599.192 byte
+  (41.281 segitiga, 1 tekstur), `moona_pixal.glb` 47.025.144 →
+  43.320.336 byte (974.357 segitiga, 2 tekstur WebP 4096 diperkecil;
+  sisanya geometri ±40 MB, target <10 MB tidak tercapai untuk model
+  seberat itu tanpa decimasi mesh).
+- Tampilan: GLTFLoader three/examples, tinggi dinormalisasi 1,72
+  setara avatar lain, kaki di lantai, arah hadap mengikuti gerak,
+  label nama/status dan indikator ngomong tetap di atasnya. Klip
+  idle/walk/run dicari dari nama klip dengan crossfade; tanpa klip
+  model tetap tampil dengan goyangan prosedural saat bergerak.
+  Pose duduk/sepeda/mobil/joget/loncat/KO menggerakkan model secara
+  keseluruhan (lengan model tidak ikut gerakan chibi).
+- Verifikasi: `cargo test` 134 unit + 16 integrasi HTTP lolos (tes
+  baru: validasi magic/segitiga, resize tekstur 2048→≤1024, unggah/
+  sajikan/ETag 304/ganti-ke-removed/hapus avatar 3D), `cargo clippy
+  --all-targets` bersih, `cargo fmt --check` bersih, `npm run build`
+  lolos. Smoke server lokal data sementara: health/index 200, daftar+
+  OTP dev, unggah `moona_tpose.glb` asli 200 (4.865.352 → 1.879.216),
+  ambil model 200 `model/gltf-binary` + ETag, If-None-Match 304,
+  magic salah 400 pesan Indonesia, hapus memindah ke `removed/`,
+  migrasi 5 diterapkan. Constraint kamera tidak disentuh; tidak ada
+  data produksi dihapus.
+- Belum terverifikasi visual di browser sungguhan: arah hadap model
+  (konvensi glTF/VRM +Z diputar ke -Z lokal; bila model Mada tampil
+  membelakangi arah jalan, itu yang perlu dibalik), proporsi/tekstur
+  Pixal3D & Hunyuan di scene, animasi idle/walk/run dari model
+  berklip, dan beban unduh model ±43 MB di jaringan kantor.
+- Cara mencoba: deploy seperti biasa, panel Avatar → Avatar 3D
+  (GLB/VRM) → Unggah model 3D, pilih mis.
+  `D:\Code\Vibes Coding\modal\hunyuan3d\moona_tpose.glb` (ringan)
+  atau `moona_pixal.glb` (berat, ±43 MB setelah optimasi). Jalan/lari
+  untuk melihat arah hadap; orang kedua melihat model yang sama.

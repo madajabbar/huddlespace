@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { textTexture, emojiTexture, noteTexture } from './textures.js';
 import { STATUS_COLOR } from '../util.js';
+import { loadModelAvatar } from './modelAvatar.js';
 
 export const HAIR_STYLES = [
   ['short', 'Pendek'],
@@ -98,6 +99,8 @@ export class Avatar {
     this.setLabel(data.name, data.status || 'available', data.flags || {});
     if (data.photo) this.setPhoto(data.photo);
     if (data.bodyImage) this.setBodyImage(data.bodyImage);
+    this.onModelError = data.onModelError || null;
+    if (data.model) this.setModel(data.model);
   }
 
   setAppearance(a) {
@@ -253,7 +256,7 @@ export class Avatar {
       this.bodySprite.material.dispose();
       this.bodySprite = null;
     }
-    this.body.visible = !url;
+    this.refreshBodyVisibility();
     if (!url) return;
     const token = (this.bodyToken = (this.bodyToken || 0) + 1);
     const img = new Image();
@@ -271,10 +274,43 @@ export class Avatar {
       sp.renderOrder = 3;
       this.bodySprite = sp;
       this.root.add(sp);
-      this.body.visible = false;
+      this.refreshBodyVisibility();
     };
-    img.onerror = () => { if (token === this.bodyToken) this.body.visible = true; };
+    img.onerror = () => { if (token === this.bodyToken) this.refreshBodyVisibility(); };
     img.src = url;
+  }
+
+  /** Prioritas tampilan badan: model 3D > gambar badan > chibi bawaan. */
+  refreshBodyVisibility() {
+    const modelOn = !!(this.modelCtl && this.modelUrl);
+    if (this.modelHolder) this.modelHolder.visible = modelOn;
+    if (this.bodySprite) this.bodySprite.visible = !modelOn;
+    this.body.visible = !modelOn && !this.bodySprite;
+  }
+
+  /** Avatar 3D GLB/VRM menggantikan badan. url null = kembali ke
+   *  gambar badan/bawaan. Gagal muat: kembali chibi + onModelError. */
+  setModel(url) {
+    if ((url || null) === (this.modelUrl || null) && (this.modelCtl || !url)) return;
+    this.modelUrl = url || null;
+    const token = (this.modelToken = (this.modelToken || 0) + 1);
+    if (this.modelCtl) { this.modelCtl.dispose(); this.modelCtl = null; }
+    if (this.modelHolder) { this.root.remove(this.modelHolder); this.modelHolder = null; }
+    this.refreshBodyVisibility();
+    if (!url) return;
+    loadModelAvatar(url).then((ctl) => {
+      if (token !== this.modelToken) { ctl.dispose(); return; }
+      this.modelCtl = ctl;
+      this.modelHolder = new THREE.Group();
+      this.modelHolder.add(ctl.group);
+      this.root.add(this.modelHolder);
+      this.refreshBodyVisibility();
+    }).catch((e) => {
+      if (token !== this.modelToken) return;
+      this.modelUrl = null;
+      this.refreshBodyVisibility();
+      if (this.onModelError) this.onModelError(e.message || 'Model 3D gagal dimuat. Avatar kembali ke bawaan.');
+    });
   }
 
   buildHair(head, style, m) {
@@ -671,6 +707,11 @@ export class Avatar {
       this.head.rotation.z = Math.sin(t * 0.5) * 0.06;
     }
 
+    if (this.modelCtl && this.modelHolder) {
+      this.modelCtl.update(dt, moving ? s : 0);
+      this.modelHolder.position.y = B.position.y;
+      this.modelHolder.rotation.set(B.rotation.x, B.rotation.y, B.rotation.z);
+    }
     if (this.gest) this.applyGesture(now, lift);
     if (this.boxing) this.applyBoxing(now);
 
@@ -870,6 +911,9 @@ export class Avatar {
     for (const c of this.confetti) this.root.remove(c.m);
     this.confetti = [];
     this.photoToken = (this.photoToken || 0) + 1;
+    this.modelToken = (this.modelToken || 0) + 1;
+    if (this.modelCtl) { this.modelCtl.dispose(); this.modelCtl = null; }
+    if (this.modelHolder) { this.root.remove(this.modelHolder); this.modelHolder = null; }
     this.root.traverse((o) => {
       if (o.material) {
         if (o.material.map) o.material.map.dispose();

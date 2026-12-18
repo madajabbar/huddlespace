@@ -8,6 +8,7 @@ pub mod config;
 pub mod db;
 pub mod hub;
 pub mod mail;
+pub mod model;
 pub mod protocol;
 pub mod space;
 pub mod tls;
