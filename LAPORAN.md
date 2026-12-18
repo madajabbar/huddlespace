@@ -1334,3 +1334,7 @@ suara, `4ec28d2` setting perangkat.
   `D:\Code\Vibes Coding\modal\hunyuan3d\moona_tpose.glb` (ringan)
   atau `moona_pixal.glb` (berat, ±43 MB setelah optimasi). Jalan/lari
   untuk melihat arah hadap; orang kedua melihat model yang sama.
+- Koreksi lanjutan podium: layout dunia kini benar-benar mengirim
+  `announceSpot` (camelCase) ke klien — sebelumnya terkirim
+  `announce_spot` sehingga penanda/kartu aksi podium tidak akan muncul
+  di browser walau validasi server benar. Ada tes serialisasinya.

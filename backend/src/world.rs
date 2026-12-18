@@ -327,7 +327,7 @@ pub struct World {
     pub grid: GridState,
     pub vehicles: Vec<VehicleDef>,
     pub seats: Vec<Seat>,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(rename = "announceSpot", skip_serializing_if = "Option::is_none")]
     pub announce_spot: Option<AnnounceSpot>,
     /// Persegi padat (dinding + furnitur yang bertabrakan).
     #[serde(skip)]
@@ -970,6 +970,10 @@ mod tests {
         // Lingkaran lama dekat spawn bukan lagi zona pengumuman.
         assert!(!spot.contains(52.5, 24.5));
         assert!(!spot.contains(w.spawn.x, w.spawn.z));
+        // Klien membaca `announceSpot` (camelCase) dari layout dunia.
+        let json = serde_json::to_value(&w).unwrap();
+        assert_eq!(json["announceSpot"]["label"], "Podium Area Presentasi");
+        assert_eq!(json["announceSpot"]["w"], 2.6);
     }
 
     #[test]

@@ -125,7 +125,7 @@ Ruangan berpintu bisa dikunci dari dalam (**L** atau tombol Kunci). Pintu ruanga
 - **Sudut Game:** masuk ruangan, klik 🎮 Game, buat atau gabung sesi. **Duel Refleks** (2–8 orang, 5 ronde): tekan secepatnya setelah aba-aba "SEKARANG!"; curi start = gugur di ronde itu. **Ular Tangga** (2–4 orang): dadu dari server, lewat 100 memantul mundur, giliran yang didiamkan 30 detik dilempar otomatis. Keluar dari Sudut Game = keluar dari sesi.
 - **Arena Boxing:** ring di sebelah kiri Sudut Game. Hanya di dalam ring ada pukulan; ada HP, tangkis, KO 3 detik, dan skor per sesi ring. Keluar ring = HP pulih.
 - **Loncat:** Spasi. Double jump bisa melewati meja (termasuk meja orang lain), tapi dinding, kaca, pintu terkunci, dan tali ring tetap padat. Mendarat di atas meja atau di dalam meja tertutup milik orang lain akan didorong keluar oleh server.
-- **Toa:** pengumuman teks ke semua layar. Suara pengumum (bila mic menyala) terdengar semua orang selama toa aktif. Maks 30 detik, satu toa sekaligus, jeda 60 detik per orang. Admin bisa mematikan toa orang lain. Semua pengumuman tercatat di log audit.
+- **Toa:** pengumuman teks ke semua layar. Suara pengumum (bila mic menyala) terdengar semua orang selama toa aktif. Maks 30 detik, satu toa sekaligus, jeda 60 detik per orang. Admin bisa mematikan toa orang lain. Semua pengumuman tercatat di log audit. Pengumuman suara sekantor dimulai dengan naik ke podium Area Presentasi (panggung cokelat di sisi kiri denah) lalu memakai kartu aksi yang muncul.
 
 ## Tes
 
