@@ -1128,3 +1128,127 @@ Atas perintah Mada: kerjakan semuanya langsung, OTP wajib untuk masuk
 - Perbaikan: blok whitelist dipindah ke lingkup openAdmin setelah loadUsers(); handler Admin di game.js dibungkus try/catch, error kini tampil sebagai toast.
 - Verifikasi: node --check admin.js+game.js, npm run build lolos, dist memuat pengaman toast. Visual browser sungguhan menunggu Mada setelah git pull + rebuild Docker di server.
 
+
+## Enam fitur + share screen Johan (18 Des 2026, perintah Mada 16:44 + 17:01 WIB)
+
+Commit per tahap, semua sudah push `origin HEAD:main`:
+`5757fc1` profil+colek, `18050b2` indikator ngomong, `933d717` share screen
+Johan, `36d6e83` avatar custom, `52d883c` mediashare, `6f890d6` pengumuman
+suara, `4ec28d2` setting perangkat.
+
+### 1. Klik profil + colek
+- Klik avatar orang lain di map 3D (raycast, tidak memicu klik-jalan) atau
+  nama di panel Orang membuka popup: foto, nama, status, space/ruang dia
+  berada, meja claim-nya, terhubung/tidak, admin/anggota, tombol
+  Colek + Wave.
+- Colek (`poke`): server memvalidasi pengirim/tujuan online, bukan diri
+  sendiri, cooldown 5 detik per pasangan pengirim→tujuan. Tujuan dapat
+  toast + catatan sistem + cincin penanda berdenyut di avatarnya; pengirim
+  animasi wave (disiarkan seperti wave biasa) + penanda yang sama di tujuan
+  + toast konfirmasi. Wave tombol G tetap jalan seperti sebelumnya.
+
+### 2. Indikator lagi ngomong
+- Analyser WebAudio lokal: diri sendiri dari mic lokal, orang lain dari
+  stream remote. Level audio TIDAK dikirim lewat server.
+- Ring hijau menyala di tile kamera dan cincin lantai + halo di atas kepala
+  avatar. Hysteresis (nyala RMS > 0,045; mati setelah < 0,02 selama 300 ms)
+  supaya tidak berkedip kasar. Ambang mungkin perlu disetel setelah dicoba
+  dengan mic sungguhan.
+
+### 3. Avatar custom
+- Foto wajah: PNG/JPG/WebP diterima (sniff byte di server, maks 2 MB),
+  crop lingkaran tetap, pesan error Bahasa Indonesia yang jelas.
+- Avatar badan dari gambar (PNG transparan/JPG/WebP, maks 4 MB) di panel
+  Avatar: tampil sebagai sprite billboard menggantikan badan chibi
+  (wave = sprite bergoyang), persisten per akun (migrasi DB 4 aditif
+  `body_avatar`, file di `data/body-avatars/`), tombol kembali ke avatar
+  bawaan. File lama dipindah ke `removed/`, tidak pernah dihapus program
+  (pola yang sama untuk foto wajah).
+
+### 4. Mediashare
+- Tombol Media di toolbar, hanya di dalam ruangan/meja (area terbuka
+  ditolak dengan pesan jelas — di sana tidak ada batas space). Satu media
+  aktif per space, hanya penghuni space itu yang menerima; masuk space
+  langsung dikirimi media aktifnya; zona kosong = media selesai.
+- YouTube: URL divalidasi ketat di server (hanya youtube.com/www/m/music
+  dan youtu.be; /watch, /shorts, /live, /embed; id tepat 11 karakter),
+  embed resmi youtube-nocookie dengan enablejsapi. URL sembarang ditolak.
+- Gambar PNG/JPG/WebP maks 5 MB, tersimpan di `data/mediashare/`.
+- Yang membagikan atau admin bisa menutup dan mengatur putar/jeda;
+  ganti media + tutup tercatat di log audit (`mediashare_set/close`).
+- Sinkron putar/jeda: pembagi/admin menekan Putar/Jeda untuk semua;
+  server menyiarkan posisi, klien seek+play/pause lewat postMessage API
+  embed. Ini sinkron kasar (bukan frame-perfect): jeda jaringan dan
+  buffering tiap orang bisa membuat selisih beberapa detik, dan kontrol
+  bawaan di dalam iframe YouTube tidak ikut tersinkron. Belum terverifikasi
+  dua orang sungguhan.
+
+### 5. Pengumuman suara (titik pengumuman)
+- Lingkaran kuning berdenyut "Titik Pengumuman" di denah dekat spawn
+  (52.5, 24.5, r 1,3 di `shared/world.json` `announceSpot`, bisa digeser
+  dari JSON). Berdiri di dalamnya memunculkan kartu aksi + toast;
+  tombol mulai menyalakan mic dulu bila mati.
+- Server memvalidasi posisi di lingkaran + mic menyala. Aturan sama
+  dengan toa teks: satu sekaligus, maks 30 detik, cooldown 60 detik,
+  tombol berhenti, admin bisa mematikan, audit `announce_voice`.
+  Banner menunjukkan siapa yang mengumumkan (kind voice).
+- Suara memakai jalur toa WebRTC yang sudah ada: pengumum membuat
+  koneksi audio satu arah ke tiap pendengar yang belum terhubung lewat
+  space; yang satu space mendengar lewat mesh biasa. Percakapan space
+  TIDAK diputus — volume peer diturunkan ke 30% selama pengumuman
+  (ducking), pengumuman volume penuh. Batas mesh jujur: pengumum membuka
+  satu RTCPeerConnection per pendengar di luar space-nya, jadi kantor
+  besar (puluhan orang online) membebani CPU/bandwidth pengumum; untuk
+  skala itu perlu SFU. Belum terverifikasi suara dua orang sungguhan.
+
+### 6. Setting perangkat
+- Tombol Perangkat di toolbar: pilih mikrofon, speaker, kamera dari
+  enumerateDevices, label Bahasa Indonesia, tersimpan localStorage
+  (`hs_devices`), berlaku tanpa reload. Ganti saat mic/kamera menyala
+  mengganti track di semua peer + jalur toa. Perangkat pilihan yang
+  hilang jatuh kembali ke bawaan sistem.
+- Speaker memakai setSinkId bila browser mendukung (berlaku juga untuk
+  suara pengumuman); bila tidak, panel menampilkan pesan jelas dan
+  pilihan dinonaktifkan.
+- Constraint kamera TIDAK diubah: tetap width ideal 640, height ideal
+  360, frameRate ideal 20 maks 30, tanpa applyConstraints/exposure.
+  Hanya deviceId pilihan pengguna yang ditambahkan.
+
+### 7. Share screen (permintaan Johan)
+- Video share `object-fit: contain` + letterbox hitam, proporsi benar,
+  tidak terpotong.
+- Panel share melayang: seret bilah judul untuk pindah, seret pojok
+  kanan bawah untuk mengubah ukuran, posisi/ukuran tersimpan
+  localStorage, klik dua kali bilah judul = posisi bawaan.
+  Perkecil/Perbesar tetap ada.
+- Tombol PiP memakai requestPictureInPicture pada video share; browser
+  tanpa dukungan menampilkan pesan jelas (panel floating tetap bisa).
+
+### Verifikasi
+- `cargo test`: 129 unit + 15 integrasi HTTP lolos (termasuk tes baru
+  colek+cooldown, validasi URL YouTube ketat, mediashare hanya penghuni
+  zona + hak tutup/kontrol, pengumuman suara wajib di lingkaran + mic +
+  audit). `cargo clippy --all-targets` bersih, `cargo fmt` diterapkan,
+  `npm run build` lolos tiap tahap.
+- Smoke HTTP server lokal (data sementara di %TEMP%, bukan data
+  produksi): health/config/index 200, daftar+OTP dev, unggah avatar
+  badan PNG 200 + ambil file 200, format salah 400 pesan Indonesia,
+  foto WebP 200, gambar mediashare 200, GIF ditolak 400, hapus avatar
+  badan memindah file ke `removed/`, migrasi 4 diterapkan.
+- Tes dijalankan dengan CARGO_TARGET_DIR terpisah supaya server Mada
+  yang sedang jalan tidak diganggu. Tidak ada data produksi dihapus;
+  satu-satunya baris tes adalah akun smoke1 di DB sementara %TEMP%.
+
+### Belum terverifikasi (butuh dua orang / browser sungguhan)
+- Suara dua orang sungguhan: indikator ngomong dari stream remote,
+  pengumuman suara terdengar sekantor + ducking, ganti mic/speaker/
+  kamera di tengah panggilan.
+- Mediashare sinkron putar/jeda dua penonton dan autoplay embed
+  (browser bisa memblokir autoplay bersuara; penonton mungkin perlu
+  klik play sekali).
+- PiP dan seret/resize panel share di browser Johan; sprite avatar
+  badan dan popup profil secara visual.
+- Cara mencoba: git pull di server kantor, rebuild Docker seperti biasa,
+  masuk berdua; colek dari panel Orang, masuk Ruang Meeting lalu tombol
+  Media tempel tautan YouTube, berdiri di lingkaran kuning dekat spawn
+  untuk pengumuman suara, tombol Perangkat untuk ganti mic/speaker.
