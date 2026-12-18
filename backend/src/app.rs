@@ -46,6 +46,7 @@ const WS_MAX_MESSAGE: usize = 64 * 1024;
 /// Foto wajah: maks 2 MB (klien sudah mengompres ke JPEG kecil).
 pub const PHOTO_MAX_BYTES: usize = 2 * 1024 * 1024;
 pub const BODY_AVATAR_MAX_BYTES: usize = 4 * 1024 * 1024;
+pub const MEDIASHARE_IMAGE_MAX_BYTES: usize = 5 * 1024 * 1024;
 
 /// Hub + koneksi aktif di bawah satu kunci, supaya urutan pesan konsisten.
 pub struct Presence {
@@ -155,6 +156,13 @@ pub fn router(state: AppState) -> Router {
                 .layer(axum::extract::DefaultBodyLimit::max(BODY_AVATAR_MAX_BYTES)),
         )
         .route("/api/body-avatars/{file}", get(get_body_avatar))
+        .route(
+            "/api/mediashare/image",
+            post(upload_mediashare_image).layer(axum::extract::DefaultBodyLimit::max(
+                MEDIASHARE_IMAGE_MAX_BYTES,
+            )),
+        )
+        .route("/api/mediashare/images/{file}", get(get_mediashare_image))
         .route("/api/ice", get(ice_servers))
         .route("/api/world", get(world))
         .route("/api/admin/desk-grid", put(admin_desk_grid))
@@ -1604,6 +1612,76 @@ async fn get_body_avatar(
         return api_error(StatusCode::NOT_FOUND, "tidak ada");
     }
     match std::fs::read(body_avatars_dir(&state).join(&file)) {
+        Ok(bytes) => (
+            [
+                (header::CONTENT_TYPE, image_content_type(&file)),
+                (
+                    header::CACHE_CONTROL,
+                    "private, max-age=31536000, immutable",
+                ),
+            ],
+            bytes,
+        )
+            .into_response(),
+        Err(_) => api_error(StatusCode::NOT_FOUND, "tidak ada"),
+    }
+}
+
+// ---------- gambar mediashare ----------
+
+fn mediashare_dir(state: &AppState) -> std::path::PathBuf {
+    state.config.data_dir.join("mediashare")
+}
+
+async fn upload_mediashare_image(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    body: Bytes,
+) -> Response {
+    let Some((u, _)) = current_user(&state, &headers) else {
+        return api_error(StatusCode::UNAUTHORIZED, "belum masuk");
+    };
+    if body.is_empty() {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "Gambarnya kosong. Pilih file PNG, JPG, atau WebP.",
+        );
+    }
+    if body.len() > MEDIASHARE_IMAGE_MAX_BYTES {
+        return api_error(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "Gambar mediashare terlalu besar: maksimal 5 MB.",
+        );
+    }
+    let Some(ext) = sniff_image(&body) else {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "Format gambar tidak didukung. Pakai PNG, JPG, atau WebP.",
+        );
+    };
+    let name = format!("{}-{:016x}.{ext}", u.id, rand_u64());
+    let dir = mediashare_dir(&state);
+    if let Err(e) =
+        std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(dir.join(&name), &body))
+    {
+        tracing::error!("simpan gambar mediashare gagal: {e}");
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "gagal menyimpan gambar");
+    }
+    Json(json!({ "image": name })).into_response()
+}
+
+async fn get_mediashare_image(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    axum::extract::Path(file): axum::extract::Path<String>,
+) -> Response {
+    if current_user(&state, &headers).is_none() {
+        return api_error(StatusCode::UNAUTHORIZED, "belum masuk");
+    }
+    if !valid_photo_name(&file) {
+        return api_error(StatusCode::NOT_FOUND, "tidak ada");
+    }
+    match std::fs::read(mediashare_dir(&state).join(&file)) {
         Ok(bytes) => (
             [
                 (header::CONTENT_TYPE, image_content_type(&file)),

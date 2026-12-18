@@ -133,6 +133,21 @@ pub enum ClientMsg {
     GameRoll,
     /// Duel Refleks: tekan secepatnya setelah aba-aba "SEKARANG!".
     GameReact,
+    /// Mediashare di space (zona) tempatmu berada: tautan YouTube ATAU nama
+    /// file gambar yang sudah diunggah lewat REST. Tepat satu yang diisi.
+    MediashareSet {
+        #[serde(default)]
+        url: Option<String>,
+        #[serde(default)]
+        image: Option<String>,
+    },
+    /// Tutup mediashare di space-mu (pembagi atau admin).
+    MediashareClose,
+    /// Sinkron putar/jeda YouTube (pembagi atau admin).
+    MediashareControl {
+        playing: bool,
+        position_secs: f64,
+    },
     Ping,
 }
 
@@ -242,6 +257,20 @@ pub struct SessionView {
     /// Ular Tangga: pasangan (dari, ke) ular & tangga.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub jumps: Vec<(u32, u32)>,
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct ShareView {
+    pub zone: String,
+    /// "youtube" | "image"
+    pub kind: String,
+    pub youtube_id: Option<String>,
+    pub image: Option<String>,
+    pub by: PlayerId,
+    pub by_name: String,
+    pub playing: bool,
+    /// Posisi putar (detik) pada saat pesan ini dibuat server.
+    pub position_secs: f64,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -424,6 +453,11 @@ pub enum ServerMsg {
     Games {
         zone: Option<String>,
         sessions: Vec<SessionView>,
+    },
+    /// Mediashare aktif di space-mu (None = tidak ada / kamu di area terbuka).
+    /// Hanya penghuni zona itu yang menerima isinya.
+    Mediashare {
+        share: Option<ShareView>,
     },
     Pong,
 }

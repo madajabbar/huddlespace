@@ -14,7 +14,7 @@ use crate::{
     db::{Db, now_secs},
     protocol::{
         ClaimView, ClientMsg, FighterView, GamePlayerView, LockView, PlayerView, RollView,
-        ServerMsg, SessionView, ToaView, VehicleView,
+        ServerMsg, SessionView, ShareView, ToaView, VehicleView,
     },
     space::{self, Link, Placement, PlayerId, Space},
     world::{Rect, World, WorldDef, Zone, ZoneKind},
@@ -24,6 +24,7 @@ mod boxing;
 mod games;
 mod jump;
 mod media;
+mod mediashare;
 mod motion;
 mod rooms;
 #[cfg(test)]
@@ -168,6 +169,8 @@ pub struct Hub {
     space_name: String,
     /// Colek terakhir per pasangan (pengirim, tujuan) untuk cooldown anti-spam.
     poke_last: HashMap<(PlayerId, PlayerId), Instant>,
+    /// Mediashare aktif per zona (satu per space).
+    mediashares: BTreeMap<String, mediashare::Share>,
 }
 
 fn parse_grid(s: &str) -> Option<(u32, u32)> {
@@ -224,6 +227,7 @@ impl Hub {
             },
             space_name,
             poke_last: HashMap::new(),
+            mediashares: BTreeMap::new(),
         })
     }
 
@@ -462,6 +466,7 @@ impl Hub {
         out.extend(self.release_empty_locks());
         out.extend(self.boxing_on_space_change());
         out.extend(self.games_on_space_change());
+        self.mediashare_prune_empty();
         out
     }
 
@@ -492,6 +497,12 @@ impl Hub {
             .collect();
         self.links = space::compute_links(&self.world, &placements, &self.links);
         let peers = space::peers_of(&self.links, self.players.keys().copied());
+        // View mediashare per zona (dihitung sebelum iterasi mut).
+        let share_views: BTreeMap<String, ShareView> = self
+            .mediashares
+            .iter()
+            .map(|(zone, s)| (zone.clone(), s.view(zone, Instant::now())))
+            .collect();
         let mut out = Vec::new();
         for (id, p) in self.players.iter_mut() {
             let my_peers = peers.get(id).cloned().unwrap_or_default();
@@ -505,6 +516,12 @@ impl Hub {
                 ));
                 p.sent_space = Some(p.space.clone());
                 p.sent_peers = my_peers;
+                // Masuk space baru: kirim mediashare space itu (atau None).
+                let share = match &p.space {
+                    Space::Zone(z) => share_views.get(z).cloned(),
+                    Space::Open => None,
+                };
+                out.push((*id, ServerMsg::Mediashare { share }));
             }
         }
         out
@@ -602,6 +619,14 @@ impl Hub {
             ClientMsg::GameStart => self.game_start(id, now),
             ClientMsg::GameRoll => self.game_roll(id, now),
             ClientMsg::GameReact => self.game_react(id, now),
+            ClientMsg::MediashareSet { url, image } => {
+                self.handle_mediashare_set(id, url, image, now)
+            }
+            ClientMsg::MediashareClose => self.handle_mediashare_close(id, now),
+            ClientMsg::MediashareControl {
+                playing,
+                position_secs,
+            } => self.handle_mediashare_control(id, playing, position_secs, now),
             ClientMsg::Ping => vec![(id, ServerMsg::Pong)],
         }
     }

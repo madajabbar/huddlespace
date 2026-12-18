@@ -23,6 +23,7 @@ import { MediaUi } from './ui/mediaUi.js';
 import { ToaUi } from './ui/toaUi.js';
 import { GamesUi } from './ui/gamesUi.js';
 import { ProfilePopup } from './ui/profile.js';
+import { MediashareUi } from './ui/mediashare.js';
 import { openAvatarEditor } from './ui/avatarEditor.js';
 import { openEmailDialog } from './ui/emailUi.js';
 import { openAdmin } from './ui/admin.js';
@@ -172,6 +173,22 @@ export class Game {
       onWave: () => this.net.send({ t: 'wave' }),
       focusScene: () => this.focusScene(),
     });
+    this.mediashareUi = new MediashareUi(this.stage, {
+      onSetUrl: (url) => { this.net.send({ t: 'mediashare_set', url }); this.mediashareUi.hideForm(); },
+      onSetImage: async (file) => {
+        try {
+          if (file.size > 5 * 1024 * 1024) throw new Error('Gambar mediashare terlalu besar: maksimal 5 MB.');
+          const res = await fetch('/api/mediashare/image', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': file.type || 'application/octet-stream' }, body: file });
+          const data = await res.json().catch(() => null);
+          if (!res.ok) throw new Error((data && data.error) || `Gagal mengunggah (${res.status})`);
+          this.net.send({ t: 'mediashare_set', image: data.image });
+          this.mediashareUi.hideForm();
+        } catch (e) { this.hud.toast(e.message, { type: 'error', timeout: 6000 }); }
+      },
+      onClose: () => this.net.send({ t: 'mediashare_close' }),
+      onControl: (playing, position_secs) => this.net.send({ t: 'mediashare_control', playing, position_secs }),
+      focusScene: () => this.focusScene(),
+    });
     this.gamesUi = new GamesUi(this.stage, {
       onAction: (act, ...args) => this.gameAction(act, ...args),
       focusScene: () => this.focusScene(),
@@ -232,6 +249,13 @@ export class Game {
         status: (s) => this.net.send({ t: 'status', status: s }),
         avatar: () => this.openAvatar(),
         toa: () => this.openToa(),
+        mediashare: () => {
+          if (!this.space || this.space.kind === 'open') {
+            this.hud.toast('Mediashare hanya bisa di dalam ruangan atau meja. Masuk ke space dulu, lalu bagikan.');
+            return;
+          }
+          this.mediashareUi.openForm(this.space.name);
+        },
         games: () => this.openGames(),
         admin: () => { try { openAdmin({
           world: this.world,
@@ -621,6 +645,14 @@ export class Game {
       case 'games':
         this.onGames(m.zone, m.sessions);
         break;
+      case 'mediashare': {
+        const zone = m.share ? this.zoneById(m.share.zone) : null;
+        this.mediashareUi.set(m.share, {
+          meId: this.me.id, isAdmin: !!this.me.is_admin,
+          zoneName: zone ? zone.name : (this.space ? this.space.name : ''),
+        });
+        break;
+      }
       case 'dance': {
         const p = this.players.get(m.id);
         if (p) p.av.dancing = m.on;

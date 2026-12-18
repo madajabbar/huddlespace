@@ -30,6 +30,7 @@ export class Toolbar {
     this.danceBtn = tool('🕺', 'Joget', () => on.dance(), { key: 'Z' });
     this.toaBtn = tool('📢', 'Toa', () => on.toa(), { key: 'T', title: 'Toa pengumuman ke seluruh kantor (T)' });
     this.gameBtn = tool('🎮', 'Game', () => on.games(), { title: 'Game di Sudut Game' });
+    this.mediaShareBtn = tool('📺', 'Media', () => on.mediashare(), { title: 'Mediashare: tonton YouTube/gambar bareng penghuni space ini' });
     this.statusBtn = tool('🟢', 'Status', (b) => this.toggleMenu(this.statusMenu, b));
     this.emoteBtn = tool('😊', 'Emote', (b) => this.toggleMenu(this.emoteMenu, b), { key: 'Q' });
 
@@ -57,6 +58,7 @@ export class Toolbar {
       this.toaBtn,
       this.statusBtn,
       h('div', { class: 'tool-sep' }),
+      this.mediaShareBtn,
       this.gameBtn,
       tool('🎨', 'Avatar', () => on.avatar()),
       isAdmin ? tool('🛠️', 'Admin', () => on.admin()) : null,

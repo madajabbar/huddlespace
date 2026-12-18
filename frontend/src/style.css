@@ -595,3 +595,17 @@ canvas.boxing { cursor: crosshair; }
 .stage-resize{position:absolute;right:0;bottom:0;width:22px;height:22px;cursor:nwse-resize;touch-action:none;z-index:3;background:linear-gradient(135deg,transparent 55%,rgba(247,236,217,.55) 56%,rgba(247,236,217,.55) 65%,transparent 66%,transparent 78%,rgba(247,236,217,.55) 79%)}
 
 .body-thumb{object-fit:contain;background:rgba(255,255,255,.08)}
+
+/* Mediashare */
+.mediashare{position:absolute;left:16px;top:76px;width:min(560px,calc(100vw - 32px));z-index:6;border-radius:16px;overflow:hidden;padding:0}
+.mediashare.mini{width:300px}
+.ms-bar{display:flex;align-items:center;gap:8px;padding:8px 10px;background:rgba(29,20,17,.92);font-size:13px;font-weight:700}
+.ms-bar .grow{flex:1}
+.ms-body{background:#000}
+.ms-frame{width:100%;aspect-ratio:16/9;border:0;display:block}
+.ms-img{width:100%;max-height:52vh;object-fit:contain;display:block;background:#000}
+.mediashare.mini .ms-body{display:none}
+.ms-foot{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:8px 10px;background:rgba(29,20,17,.92)}
+.ms-form{flex-basis:100%;display:grid;gap:8px}
+.ms-row{display:flex;gap:8px}
+.ms-row input{flex:1;min-width:0}
