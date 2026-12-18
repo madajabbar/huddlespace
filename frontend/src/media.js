@@ -41,6 +41,83 @@ export class MediaMesh {
     this.audioBox.style.display = 'none';
     document.body.append(this.audioBox);
     this.audioBlocked = false;
+    // Indikator lagi ngomong: analyser WebAudio lokal per orang.
+    this._actx = null;
+    this._meters = new Map(); // id -> { streamId, source, analyser, buf, on, quietSince }
+    this.speaking = new Set();
+  }
+
+  _audioCtx() {
+    if (!this._actx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      this._actx = new AC();
+    }
+    if (this._actx.state === 'suspended') this._actx.resume().catch(() => {});
+    return this._actx;
+  }
+
+  _meterFor(id, stream) {
+    const track = stream && stream.getAudioTracks().find((t) => t.readyState === 'live' && t.enabled !== false);
+    const cur = this._meters.get(id);
+    if (!track) {
+      if (cur) { try { cur.source.disconnect(); } catch { /* abaikan */ } this._meters.delete(id); }
+      return null;
+    }
+    if (cur && cur.trackId === track.id) return cur;
+    if (cur) { try { cur.source.disconnect(); } catch { /* abaikan */ } }
+    const ctx = this._audioCtx();
+    if (!ctx) return null;
+    try {
+      const source = ctx.createMediaStreamSource(new MediaStream([track]));
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.55;
+      source.connect(analyser);
+      // Gain 0 ke destination: sebagian browser tidak memberi data analyser
+      // untuk stream remote yang tidak terhubung ke output. Tidak terdengar.
+      const mute = ctx.createGain();
+      mute.gain.value = 0;
+      analyser.connect(mute).connect(ctx.destination);
+      const meter = { trackId: track.id, source, analyser, buf: new Float32Array(analyser.fftSize), on: false, quietSince: 0 };
+      this._meters.set(id, meter);
+      return meter;
+    } catch { return null; }
+  }
+
+  /**
+   * Perbarui status lagi-ngomong semua orang yang terdengar (diri sendiri dari
+   * mic lokal, orang lain dari stream remote). Murni lokal, tidak lewat server.
+   * Hysteresis: menyala di atas ambang atas, mati setelah di bawah ambang
+   * bawah selama 300 ms — tidak berkedip kasar. Mengembalikan Set id aktif.
+   */
+  pollSpeaking(nowMs = performance.now()) {
+    const want = new Map();
+    if (this.mic && this.mic.readyState === 'live') want.set(this.myId, new MediaStream([this.mic]));
+    for (const id of this.peers.keys()) {
+      const st = this.streamsOf(id);
+      if (st.main) want.set(id, st.main);
+    }
+    for (const id of [...this._meters.keys()]) if (!want.has(id)) this._meterFor(id, null);
+    const next = new Set();
+    for (const [id, stream] of want) {
+      const m = this._meterFor(id, stream);
+      if (!m) continue;
+      m.analyser.getFloatTimeDomainData(m.buf);
+      let sum = 0;
+      for (let i = 0; i < m.buf.length; i++) sum += m.buf[i] * m.buf[i];
+      const rms = Math.sqrt(sum / m.buf.length);
+      if (!m.on && rms > 0.045) { m.on = true; m.quietSince = 0; }
+      else if (m.on) {
+        if (rms < 0.02) {
+          if (!m.quietSince) m.quietSince = nowMs;
+          else if (nowMs - m.quietSince > 300) { m.on = false; m.quietSince = 0; }
+        } else m.quietSince = 0;
+      }
+      if (m.on) next.add(id);
+    }
+    this.speaking = next;
+    return next;
   }
 
   get secure() {

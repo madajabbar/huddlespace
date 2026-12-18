@@ -1839,6 +1839,10 @@ export class Game {
       }
       if (!this.lastUi || now - this.lastUi > 0.1) {
         this.lastUi = now;
+        // Indikator lagi ngomong (lokal, dari analyser mic/stream remote).
+        const speaking = this.media.pollSpeaking();
+        for (const p of this.players.values()) p.av.setSpeaking(speaking.has(p.id));
+        this.mediaUi.setSpeaking(speaking, this.me.id);
         this.minimap.draw({ players: this.players, myId: this.me.id, claims: this.claims, peers: this.peers, locks: this.locks, vehicles: this.vehicleList, fighters: this.fighters });
         this.hud.setAction(this.actionContext());
       }

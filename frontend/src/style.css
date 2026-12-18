@@ -582,3 +582,7 @@ canvas.boxing { cursor: crosshair; }
 .profile-actions{display:flex;gap:8px}
 .person.clickable{cursor:pointer}
 .person.clickable:hover{background:rgba(255,255,255,.07)}
+
+/* Indikator lagi ngomong */
+.tile.speaking{outline:3px solid #7bd389;outline-offset:-3px;box-shadow:0 0 14px rgba(123,211,137,.75)}
+.tile{transition:box-shadow .18s ease}

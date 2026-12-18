@@ -367,6 +367,34 @@ export class Avatar {
     this.waveUntil = now + 2.2;
   }
 
+  /** Indikator lagi ngomong: ring menyala di atas kepala. */
+  setSpeaking(on) {
+    if (!!on === !!this.speaking) return;
+    this.speaking = !!on;
+    if (on && !this.speakRing) {
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.3, 0.4, 40),
+        new THREE.MeshBasicMaterial({ color: '#7bd389', transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false }),
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.025;
+      ring.renderOrder = 4;
+      this.speakRing = ring;
+      this.root.add(ring);
+      const halo = new THREE.Mesh(
+        new THREE.TorusGeometry(0.34, 0.035, 10, 40),
+        new THREE.MeshBasicMaterial({ color: '#7bd389', transparent: true, opacity: 0.9, depthWrite: false }),
+      );
+      halo.rotation.x = Math.PI / 2;
+      halo.position.y = 1.78;
+      halo.renderOrder = 11;
+      this.speakHalo = halo;
+      this.root.add(halo);
+    }
+    if (this.speakRing) this.speakRing.visible = !!on;
+    if (this.speakHalo) this.speakHalo.visible = !!on;
+  }
+
   /** Penanda colek: cincin + tanda seru melompat di atas kepala sebentar. */
   pokeMark(now) {
     this.pokeUntil = now + 2.6;
@@ -521,6 +549,11 @@ export class Avatar {
     this.head.rotation.set(0, 0, 0);
     this.thumb.visible = false;
     let lift = 0;
+    if (this.speaking && this.speakRing) {
+      const pulse = 1 + Math.sin(now * 8) * 0.1;
+      this.speakRing.scale.set(pulse, pulse, 1);
+      if (this.speakHalo) this.speakHalo.scale.set(pulse, pulse, 1);
+    }
     if (this.pokeRing) {
       const left = (this.pokeUntil || 0) - now;
       this.pokeRing.visible = left > 0;

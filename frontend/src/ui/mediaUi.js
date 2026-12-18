@@ -36,6 +36,14 @@ export class MediaUi {
     this.lastState = null;
   }
 
+  /** Tandai tile orang yang lagi ngomong (ring menyala). ids: Set id pemain. */
+  setSpeaking(ids, myId) {
+    for (const [k, t] of this.tiles) {
+      const on = k === 'me' ? ids.has(myId) : ids.has(Number(k.slice(1)));
+      t.el.classList.toggle('speaking', !!on);
+    }
+  }
+
   applyStage() {
     this.stageEl.classList.toggle('mini', this.minimized);
     this.stageMin.textContent = this.minimized ? 'Perbesar' : 'Perkecil';
