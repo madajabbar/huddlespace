@@ -273,3 +273,21 @@ Prasyarat: [Rust](https://rustup.rs) (stable, MSVC) dan [Node.js LTS](https://no
   - File database di-backup ke `data/backups/` sebelum migrasi baru diterapkan pada database yang sudah ada.
 - Kode OTP disimpan sebagai hash (terikat ke akun + tujuan), bukan teks asli. Kode lama ditandai `superseded_at`/`used_at`, tidak dihapus.
 - Tidak ada penghapusan data: logout dan lepas claim hanya **menandai** baris (`revoked_at` / `released_at`).
+
+## Fitur utama
+
+- Kantor virtual 3D city-pop: avatar berjalan (WASD/panah/klik/joystick), proximity space — suara, video, share screen, dan chat hanya menjangkau orang di space yang sama.
+- WebRTC mesh per space untuk mic, kamera, dan berbagi layar; record WebM dari browser presenter dengan badge REC untuk penghuni space.
+- Claim meja personal (terbuka/tertutup, ketuk pemilik), kunci ruangan dari dalam + ketuk pintu, admin bisa membuka paksa (tercatat log audit).
+- Sudut game (Duel Refleks, Ular Tangga), boxing di ring arena, sepeda dan mobil kecil, duduk, emote, joget, backflip, avatar dari foto.
+- Toa pengumuman sekantor dengan cooldown dan log audit.
+- Landing page sebelum login; nama ruang bisa diganti admin.
+- **OTP email wajib**: daftar dan masuk sama-sama wajib verifikasi kode OTP yang dikirim ke email (lewat Resend; tanpa API key, mode dev mencatat kode di log server). Tanpa OTP, tidak bisa masuk.
+- **Whitelist domain email oleh admin**: admin mengatur domain email mana saja yang boleh daftar dan masuk (mis. domain kantor). Kosong = semua domain boleh. Ditegakkan server.
+- Admin bisa memberi/mencabut admin ke pengguna lain (admin terakhir tidak bisa mencabut dirinya).
+
+## Lisensi
+
+HuddleSpace adalah perangkat lunak bebas: kamu boleh menyebarluaskan dan/atau memodifikasinya di bawah ketentuan **GNU Affero General Public License versi 3.0 (AGPL-3.0)** sebagaimana diterbitkan Free Software Foundation. Teks lisensi lengkap ada di file [LICENSE](LICENSE).
+
+Artinya, antara lain: turunan yang kamu sebarkan — termasuk yang kamu jalankan sebagai layanan jaringan untuk orang lain — wajib terbuka juga di bawah lisensi yang sama. Program ini disediakan **tanpa garansi apa pun**, sejauh diizinkan hukum yang berlaku.
