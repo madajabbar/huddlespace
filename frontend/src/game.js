@@ -159,6 +159,7 @@ export class Game {
       onStopRecord: () => this.stopRecording(true),
       onResumeAudio: () => this.media.resumeAudio(),
       focusScene: () => this.focusScene(),
+      onToast: (m, o) => this.hud.toast(m, o),
     });
     this.toaUi = new ToaUi(this.stage, {
       onStop: () => this.stopToa(),

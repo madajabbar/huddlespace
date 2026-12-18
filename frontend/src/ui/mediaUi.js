@@ -13,8 +13,9 @@ function setVideo(el, track) {
 }
 
 export class MediaUi {
-  constructor(stage, { onStopShare, onStopRecord, onResumeAudio, focusScene }) {
-    this.cb = { onStopShare, onStopRecord, onResumeAudio, focusScene };
+  constructor(stage, { onStopShare, onStopRecord, onResumeAudio, focusScene, onToast }) {
+    this.cb = { onStopShare, onStopRecord, onResumeAudio, focusScene, onToast };
+    this.stageParent = stage;
     this.strip = h('div', { class: 'media-strip' });
     this.rec = h('div', { class: 'rec-badges' });
     this.audioBtn = h('button', { class: 'btn small audio-unlock hidden', onclick: () => { this.cb.onResumeAudio(); this.cb.focusScene(); } }, '🔈 Klik untuk mengaktifkan suara');
@@ -25,13 +26,18 @@ export class MediaUi {
     this.stageTitle = h('div', { class: 'title' });
     this.stageTabs = h('div', { class: 'tabs' });
     this.stageStop = h('button', { class: 'btn small danger', onclick: () => { this.cb.onStopShare(); this.cb.focusScene(); } }, '⏹ Berhenti berbagi');
-    this.stageMin = h('button', { class: 'btn small ghost', onclick: () => { this.minimized = !this.minimized; this.applyStage(); this.cb.focusScene(); } }, 'Perkecil');
+    this.stageMin = h('button', { class: 'btn small ghost', onclick: () => { this.minimized = !this.minimized; this.applyStage(true); this.cb.focusScene(); } }, 'Perkecil');
+    this.stagePip = h('button', { class: 'btn small ghost', title: 'Picture-in-picture: layar melayang di atas aplikasi lain', onclick: () => { this.togglePip(); this.cb.focusScene(); } }, '🗔 PiP');
     this.stageEl = h('div', { class: 'screen-stage glass hidden' },
-      h('div', { class: 'bar' }, this.stageTitle, this.stageTabs, h('div', { class: 'grow' }), this.stageStop, this.stageMin),
-      h('div', { class: 'video-wrap' }, this.stageVideo));
+      this.stageBar = h('div', { class: 'bar', title: 'Seret untuk memindahkan panel layar' }, this.stageTitle, this.stageTabs, h('div', { class: 'grow' }), this.stagePip, this.stageStop, this.stageMin),
+      h('div', { class: 'video-wrap' }, this.stageVideo),
+      this.stageResize = h('div', { class: 'stage-resize', title: 'Seret untuk mengubah ukuran panel' }));
     stage.append(this.top, this.stageEl);
     this.tiles = new Map();
     this.minimized = false;
+    this.floatPos = null; // {x,y,w,h} setelah pengguna menyeret/mengubah ukuran
+    try { this.floatPos = JSON.parse(localStorage.getItem('hs_share_float') || 'null'); } catch { this.floatPos = null; }
+    this.initFloating();
     this.stageId = null;
     this.lastState = null;
   }
@@ -44,9 +50,111 @@ export class MediaUi {
     }
   }
 
-  applyStage() {
+  /** Panel share melayang: seret bilah judul untuk pindah, seret pojok kanan
+   *  bawah untuk mengubah ukuran. Posisi/ukuran tersimpan di localStorage.
+   *  Klik dua kali bilah judul = kembali ke posisi bawaan. */
+  initFloating() {
+    const el = this.stageEl;
+    const clampPos = () => {
+      if (!this.floatPos) return;
+      const pw = this.stageParent.clientWidth || window.innerWidth;
+      const ph = this.stageParent.clientHeight || window.innerHeight;
+      const f = this.floatPos;
+      f.w = Math.max(240, Math.min(f.w, pw - 16));
+      f.h = Math.max(160, Math.min(f.h, ph - 16));
+      f.x = Math.max(0, Math.min(f.x, pw - 80));
+      f.y = Math.max(0, Math.min(f.y, ph - 48));
+    };
+    const apply = () => {
+      if (!this.floatPos) { el.style.left = el.style.top = el.style.width = el.style.height = el.style.right = el.style.bottom = ''; return; }
+      clampPos();
+      const f = this.floatPos;
+      el.style.left = `${f.x}px`; el.style.top = `${f.y}px`;
+      el.style.width = `${f.w}px`; el.style.height = `${f.h}px`;
+      el.style.right = 'auto'; el.style.bottom = 'auto';
+    };
+    this.applyFloat = apply;
+    const save = () => { try { localStorage.setItem('hs_share_float', JSON.stringify(this.floatPos)); } catch { /* abaikan */ } };
+    const startFromCurrent = () => {
+      if (this.floatPos) return;
+      const r = el.getBoundingClientRect();
+      const pr = this.stageParent.getBoundingClientRect();
+      this.floatPos = { x: r.left - pr.left, y: r.top - pr.top, w: r.width, h: r.height };
+    };
+    const drag = (handle, mode) => {
+      handle.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || e.target.closest('button')) return;
+        e.preventDefault();
+        startFromCurrent();
+        const sx = e.clientX, sy = e.clientY;
+        const orig = { ...this.floatPos };
+        handle.setPointerCapture(e.pointerId);
+        const move = (ev) => {
+          if (mode === 'move') {
+            this.floatPos.x = orig.x + ev.clientX - sx;
+            this.floatPos.y = orig.y + ev.clientY - sy;
+          } else {
+            this.floatPos.w = orig.w + ev.clientX - sx;
+            this.floatPos.h = orig.h + ev.clientY - sy;
+          }
+          apply();
+        };
+        const up = () => {
+          handle.removeEventListener('pointermove', move);
+          handle.removeEventListener('pointerup', up);
+          handle.removeEventListener('pointercancel', up);
+          save();
+        };
+        handle.addEventListener('pointermove', move);
+        handle.addEventListener('pointerup', up);
+        handle.addEventListener('pointercancel', up);
+      });
+    };
+    drag(this.stageBar, 'move');
+    drag(this.stageResize, 'resize');
+    this.stageBar.addEventListener('dblclick', (e) => {
+      if (e.target.closest('button')) return;
+      this.floatPos = null;
+      try { localStorage.removeItem('hs_share_float'); } catch { /* abaikan */ }
+      apply();
+      this.applyStage();
+    });
+  }
+
+  /** Picture-in-picture pada video share (bila browser mendukung). */
+  async togglePip() {
+    const v = this.stageVideo;
+    try {
+      if (document.pictureInPictureElement) { await document.exitPictureInPicture(); return; }
+      if (!document.pictureInPictureEnabled || !v.requestPictureInPicture) {
+        if (this.cb.onToast) this.cb.onToast('Browser ini tidak mendukung Picture-in-Picture. Panel layar tetap bisa diseret dan diubah ukurannya di dalam HuddleSpace.', { type: 'error', timeout: 6000 });
+        return;
+      }
+      if (!v.srcObject) {
+        if (this.cb.onToast) this.cb.onToast('Belum ada layar yang dibagikan untuk ditampilkan sebagai PiP.');
+        return;
+      }
+      v.disablePictureInPicture = false;
+      await v.requestPictureInPicture();
+    } catch (e) {
+      if (this.cb.onToast) this.cb.onToast(`Picture-in-Picture gagal dibuka: ${e.message || e}`, { type: 'error', timeout: 6000 });
+    }
+  }
+
+  applyStage(fromToggle = false) {
     this.stageEl.classList.toggle('mini', this.minimized);
     this.stageMin.textContent = this.minimized ? 'Perbesar' : 'Perkecil';
+    if (this.floatPos && this.applyFloat) {
+      if (fromToggle) {
+        // Perkecil/Perbesar saat melayang: ubah ukuran, posisi tetap.
+        const pw = this.stageParent.clientWidth || window.innerWidth;
+        const ph = this.stageParent.clientHeight || window.innerHeight;
+        this.floatPos.w = this.minimized ? 320 : Math.min(960, pw - 32);
+        this.floatPos.h = this.minimized ? 220 : Math.min(620, ph - 140);
+        try { localStorage.setItem('hs_share_float', JSON.stringify(this.floatPos)); } catch { /* abaikan */ }
+      }
+      this.applyFloat();
+    }
   }
 
   /**
