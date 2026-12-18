@@ -612,6 +612,7 @@ impl Hub {
             ClientMsg::Punch { ry } => self.handle_punch(id, ry, now),
             ClientMsg::Block { on } => self.handle_block(id, on),
             ClientMsg::Toa { text } => self.handle_toa(id, text, now),
+            ClientMsg::Announce => self.handle_announce(id, now),
             ClientMsg::ToaStop { id: target } => self.handle_toa_stop(id, target),
             ClientMsg::GameCreate { kind } => self.game_create(id, &kind, now),
             ClientMsg::GameJoin { session } => self.game_join(id, session, now),

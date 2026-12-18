@@ -196,10 +196,21 @@ export class MediaMesh {
     this.onChange();
   }
 
+  /** Turunkan volume percakapan space selama pengumuman sekantor (pengumuman
+   *  di atas, percakapan tidak diputus). exceptId = pengumum bila dia peer. */
+  setDuck(on, exceptId = null) {
+    this.duck = on ? exceptId ?? -1 : null;
+    for (const p of this.peers.values()) {
+      for (const el of p.audioEls.values()) el.volume = this.duck !== null && p.id !== this.duck ? 0.3 : 1;
+    }
+    if (this.speakerId && this.applySpeaker) this.applySpeaker().catch(() => {});
+  }
+
   playAudio(peer, stream) {
     if (peer.audioEls.has(stream.id)) return;
     const el = document.createElement('audio');
     el.autoplay = true;
+    el.volume = this.duck != null && peer.id !== this.duck ? 0.3 : 1;
     el.srcObject = stream;
     this.audioBox.append(el);
     peer.audioEls.set(stream.id, el);

@@ -110,6 +110,17 @@ export class Hud {
                 h('span', { class: 'note' }, `Klik kiri / J = pukul · tahan klik kanan / K = tangkis · HP ${ctx.hp}/100 · skor ${ctx.wins || 0}`)));
           }
           break;
+        case 'announce':
+          sec.append(h('div', { class: 'msg' }, '📢 ', h('b', {}, ctx.label || 'Titik Pengumuman'),
+            ctx.mine ? ' — kamu sedang mengumumkan ke seluruh kantor.'
+              : ctx.active ? ` — ${ctx.byName} sedang mengumumkan.`
+                : ' — berdiri di sini untuk pengumuman suara sekantor (maks 30 detik).'),
+            h('div', { class: 'row' },
+              ctx.mine ? btn('⏹ Berhenti mengumumkan', 'announce-stop')
+                : ctx.active ? h('span', { class: 'note' }, 'Tunggu pengumuman selesai.')
+                  : ctx.wait > 0 ? h('span', { class: 'note' }, `Bisa dipakai lagi ${ctx.wait} detik lagi.`)
+                    : btn('🎙️ Mulai pengumuman suara', 'announce')));
+          break;
         case 'games':
           sec.append(h('div', { class: 'msg' }, '🎮 ', h('b', {}, 'Sudut Game'), ' — Duel Refleks atau Ular Tangga.'),
             h('div', { class: 'row' }, btn('Buka lobby game', 'games')));

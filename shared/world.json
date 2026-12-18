@@ -1,127 +1,893 @@
 {
   "version": 2,
   "name": "Kantor HuddleSpace",
-  "bounds": { "w": 60, "d": 44 },
-  "spawn": { "x": 54, "z": 20, "jitter": 1.5 },
-  "proximity": { "connect": 3.5, "disconnect": 4.5 },
-  "movement": { "walkSpeed": 3.2, "runSpeed": 6.0, "radius": 0.3, "sendHz": 12, "bikeSpeed": 8.0, "carSpeed": 10.0, "bikeRadius": 0.45, "carRadius": 0.8, "jumpOver": ["desk", "meeting-table", "coffee-table", "round-table", "game-table"] },
-  "statuses": ["available", "busy", "dnd"],
-  "emotes": ["👍", "😂", "❤️", "🎉", "👏", "😮", "🤔", "☕", "🔥", "🙏"],
+  "bounds": {
+    "w": 60,
+    "d": 44
+  },
+  "spawn": {
+    "x": 54,
+    "z": 20,
+    "jitter": 1.5
+  },
+  "proximity": {
+    "connect": 3.5,
+    "disconnect": 4.5
+  },
+  "movement": {
+    "walkSpeed": 3.2,
+    "runSpeed": 6.0,
+    "radius": 0.3,
+    "sendHz": 12,
+    "bikeSpeed": 8.0,
+    "carSpeed": 10.0,
+    "bikeRadius": 0.45,
+    "carRadius": 0.8,
+    "jumpOver": [
+      "desk",
+      "meeting-table",
+      "coffee-table",
+      "round-table",
+      "game-table"
+    ]
+  },
+  "statuses": [
+    "available",
+    "busy",
+    "dnd"
+  ],
+  "emotes": [
+    "👍",
+    "😂",
+    "❤️",
+    "🎉",
+    "👏",
+    "😮",
+    "🤔",
+    "☕",
+    "🔥",
+    "🙏"
+  ],
   "outerWalls": [
-    { "x": -0.3, "z": -0.3, "w": 60.6, "d": 0.3, "style": "window", "h": 3.2 },
-    { "x": -0.3, "z": 44, "w": 60.6, "d": 0.3, "style": "low", "h": 0.6 },
-    { "x": -0.3, "z": 0, "w": 0.3, "d": 44, "style": "window", "h": 3.2 },
-    { "x": 60, "z": 0, "w": 0.3, "d": 44, "style": "window", "h": 3.2 }
+    {
+      "x": -0.3,
+      "z": -0.3,
+      "w": 60.6,
+      "d": 0.3,
+      "style": "window",
+      "h": 3.2
+    },
+    {
+      "x": -0.3,
+      "z": 44,
+      "w": 60.6,
+      "d": 0.3,
+      "style": "low",
+      "h": 0.6
+    },
+    {
+      "x": -0.3,
+      "z": 0,
+      "w": 0.3,
+      "d": 44,
+      "style": "window",
+      "h": 3.2
+    },
+    {
+      "x": 60,
+      "z": 0,
+      "w": 0.3,
+      "d": 44,
+      "style": "window",
+      "h": 3.2
+    }
   ],
   "rooms": [
-    { "id": "meeting-besar", "name": "Ruang Meeting Besar", "rect": { "x": 0, "z": 0, "w": 14, "d": 10 }, "style": "glass", "door": { "side": "S", "at": 7, "width": 2 }, "lockable": true, "floor": "carpet-teal" },
-    { "id": "meeting-kecil", "name": "Ruang Meeting Kecil", "rect": { "x": 14, "z": 0, "w": 8, "d": 7 }, "style": "glass", "door": { "side": "S", "at": 4, "width": 1.6 }, "lockable": true, "floor": "carpet-amber", "skip": ["W"] },
-    { "id": "focus-1", "name": "Bilik Fokus 1", "rect": { "x": 22, "z": 0, "w": 5, "d": 6 }, "style": "wood", "door": { "side": "S", "at": 2.5, "width": 1.4 }, "lockable": true, "floor": "carpet-plum", "skip": ["W"] },
-    { "id": "focus-2", "name": "Bilik Fokus 2", "rect": { "x": 27, "z": 0, "w": 5, "d": 6 }, "style": "wood", "door": { "side": "S", "at": 2.5, "width": 1.4 }, "lockable": true, "floor": "carpet-plum", "skip": ["W"] },
-    { "id": "santai", "name": "Ruang Santai", "rect": { "x": 36, "z": 0, "w": 11, "d": 9 }, "style": "wood", "door": { "side": "S", "at": 5, "width": 2 }, "lockable": true, "floor": "carpet-sage", "skip": ["E"] },
-    { "id": "pantry", "name": "Pantry", "rect": { "x": 47, "z": 0, "w": 13, "d": 11 }, "style": "wood", "door": { "side": "S", "at": 4, "width": 2 }, "lockable": true, "floor": "tile-cream" },
-    { "id": "presentasi", "name": "Area Presentasi", "rect": { "x": 0, "z": 13, "w": 11, "d": 19 }, "style": "none", "door": null, "lockable": false, "floor": "wood-stage" },
-    { "id": "lounge", "name": "Lounge", "rect": { "x": 0, "z": 35, "w": 12, "d": 9 }, "style": "none", "door": null, "lockable": false, "floor": "rug-warm" },
-    { "id": "game", "name": "Sudut Game", "rect": { "x": 50, "z": 28, "w": 10, "d": 16 }, "style": "half", "door": { "side": "W", "at": 8, "width": 2.4 }, "lockable": true, "floor": "carpet-neon", "games": true },
-    { "id": "boxing", "name": "Arena Boxing", "rect": { "x": 38, "z": 37.5, "w": 9, "d": 6.5 }, "style": "ring", "door": { "side": "N", "at": 4.5, "width": 2 }, "lockable": false, "floor": "ring-canvas", "arena": true }
+    {
+      "id": "meeting-besar",
+      "name": "Ruang Meeting Besar",
+      "rect": {
+        "x": 0,
+        "z": 0,
+        "w": 14,
+        "d": 10
+      },
+      "style": "glass",
+      "door": {
+        "side": "S",
+        "at": 7,
+        "width": 2
+      },
+      "lockable": true,
+      "floor": "carpet-teal"
+    },
+    {
+      "id": "meeting-kecil",
+      "name": "Ruang Meeting Kecil",
+      "rect": {
+        "x": 14,
+        "z": 0,
+        "w": 8,
+        "d": 7
+      },
+      "style": "glass",
+      "door": {
+        "side": "S",
+        "at": 4,
+        "width": 1.6
+      },
+      "lockable": true,
+      "floor": "carpet-amber",
+      "skip": [
+        "W"
+      ]
+    },
+    {
+      "id": "focus-1",
+      "name": "Bilik Fokus 1",
+      "rect": {
+        "x": 22,
+        "z": 0,
+        "w": 5,
+        "d": 6
+      },
+      "style": "wood",
+      "door": {
+        "side": "S",
+        "at": 2.5,
+        "width": 1.4
+      },
+      "lockable": true,
+      "floor": "carpet-plum",
+      "skip": [
+        "W"
+      ]
+    },
+    {
+      "id": "focus-2",
+      "name": "Bilik Fokus 2",
+      "rect": {
+        "x": 27,
+        "z": 0,
+        "w": 5,
+        "d": 6
+      },
+      "style": "wood",
+      "door": {
+        "side": "S",
+        "at": 2.5,
+        "width": 1.4
+      },
+      "lockable": true,
+      "floor": "carpet-plum",
+      "skip": [
+        "W"
+      ]
+    },
+    {
+      "id": "santai",
+      "name": "Ruang Santai",
+      "rect": {
+        "x": 36,
+        "z": 0,
+        "w": 11,
+        "d": 9
+      },
+      "style": "wood",
+      "door": {
+        "side": "S",
+        "at": 5,
+        "width": 2
+      },
+      "lockable": true,
+      "floor": "carpet-sage",
+      "skip": [
+        "E"
+      ]
+    },
+    {
+      "id": "pantry",
+      "name": "Pantry",
+      "rect": {
+        "x": 47,
+        "z": 0,
+        "w": 13,
+        "d": 11
+      },
+      "style": "wood",
+      "door": {
+        "side": "S",
+        "at": 4,
+        "width": 2
+      },
+      "lockable": true,
+      "floor": "tile-cream"
+    },
+    {
+      "id": "presentasi",
+      "name": "Area Presentasi",
+      "rect": {
+        "x": 0,
+        "z": 13,
+        "w": 11,
+        "d": 19
+      },
+      "style": "none",
+      "door": null,
+      "lockable": false,
+      "floor": "wood-stage"
+    },
+    {
+      "id": "lounge",
+      "name": "Lounge",
+      "rect": {
+        "x": 0,
+        "z": 35,
+        "w": 12,
+        "d": 9
+      },
+      "style": "none",
+      "door": null,
+      "lockable": false,
+      "floor": "rug-warm"
+    },
+    {
+      "id": "game",
+      "name": "Sudut Game",
+      "rect": {
+        "x": 50,
+        "z": 28,
+        "w": 10,
+        "d": 16
+      },
+      "style": "half",
+      "door": {
+        "side": "W",
+        "at": 8,
+        "width": 2.4
+      },
+      "lockable": true,
+      "floor": "carpet-neon",
+      "games": true
+    },
+    {
+      "id": "boxing",
+      "name": "Arena Boxing",
+      "rect": {
+        "x": 38,
+        "z": 37.5,
+        "w": 9,
+        "d": 6.5
+      },
+      "style": "ring",
+      "door": {
+        "side": "N",
+        "at": 4.5,
+        "width": 2
+      },
+      "lockable": false,
+      "floor": "ring-canvas",
+      "arena": true
+    }
   ],
   "deskGrid": {
-    "origin": { "x": 13, "z": 13.5 },
-    "pitch": { "x": 6, "z": 5.5 },
-    "zone": { "w": 5, "d": 4 },
+    "origin": {
+      "x": 13,
+      "z": 13.5
+    },
+    "pitch": {
+      "x": 6,
+      "z": 5.5
+    },
+    "zone": {
+      "w": 5,
+      "d": 4
+    },
     "maxRows": 4,
     "maxCols": 6,
     "defaultRows": 3,
     "defaultCols": 4,
-    "desk": { "dx": 1.3, "dz": 0.8, "w": 2.4, "d": 1.1 },
-    "chair": { "dx": 2.15, "dz": 2.2, "w": 0.7, "d": 0.7 }
+    "desk": {
+      "dx": 1.3,
+      "dz": 0.8,
+      "w": 2.4,
+      "d": 1.1
+    },
+    "chair": {
+      "dx": 2.15,
+      "dz": 2.2,
+      "w": 0.7,
+      "d": 0.7
+    }
   },
   "furniture": [
-    { "type": "meeting-table", "x": 3.5, "z": 3.5, "w": 7, "d": 2.6, "collide": true },
-    { "type": "chair", "x": 4.0, "z": 2.5, "w": 0.7, "d": 0.7, "rot": 180 },
-    { "type": "chair", "x": 6.3, "z": 2.5, "w": 0.7, "d": 0.7, "rot": 180 },
-    { "type": "chair", "x": 8.6, "z": 2.5, "w": 0.7, "d": 0.7, "rot": 180 },
-    { "type": "chair", "x": 4.0, "z": 6.2, "w": 0.7, "d": 0.7 },
-    { "type": "chair", "x": 6.3, "z": 6.2, "w": 0.7, "d": 0.7 },
-    { "type": "chair", "x": 8.6, "z": 6.2, "w": 0.7, "d": 0.7 },
-    { "type": "tv", "x": 4.5, "z": 0.05, "w": 5, "d": 0.2, "collide": true },
-    { "type": "plant", "x": 12.8, "z": 0.6, "w": 0.7, "d": 0.7, "collide": true },
-
-    { "type": "meeting-table", "x": 16.8, "z": 2.2, "w": 2.4, "d": 2.0, "collide": true },
-    { "type": "chair", "x": 15.6, "z": 2.85, "w": 0.7, "d": 0.7, "rot": 90 },
-    { "type": "chair", "x": 19.7, "z": 2.85, "w": 0.7, "d": 0.7, "rot": -90 },
-    { "type": "chair", "x": 17.65, "z": 4.6, "w": 0.7, "d": 0.7 },
-    { "type": "tv", "x": 16.0, "z": 0.05, "w": 4, "d": 0.2, "collide": true },
-
-    { "type": "booth-desk", "x": 22.6, "z": 0.4, "w": 3.8, "d": 0.9, "collide": true },
-    { "type": "chair", "x": 24.15, "z": 1.7, "w": 0.7, "d": 0.7, "rot": 180 },
-    { "type": "booth-desk", "x": 27.6, "z": 0.4, "w": 3.8, "d": 0.9, "collide": true },
-    { "type": "chair", "x": 29.15, "z": 1.7, "w": 0.7, "d": 0.7, "rot": 180 },
-
-    { "type": "water", "x": 33.7, "z": 0.3, "w": 0.6, "d": 0.6, "collide": true },
-    { "type": "plant", "x": 35.0, "z": 0.6, "w": 0.7, "d": 0.7, "collide": true },
-
-    { "type": "sofa", "x": 37.0, "z": 0.4, "w": 4.2, "d": 1.2, "collide": true },
-    { "type": "sofa", "x": 41.4, "z": 0.4, "w": 4.2, "d": 1.2, "collide": true },
-    { "type": "coffee-table", "x": 39.6, "z": 3.0, "w": 2.4, "d": 1.0, "collide": true },
-    { "type": "beanbag", "x": 37.6, "z": 5.6, "w": 1.1, "d": 1.1 },
-    { "type": "beanbag", "x": 43.4, "z": 5.6, "w": 1.1, "d": 1.1 },
-
-    { "type": "counter", "x": 47.4, "z": 0.3, "w": 9.5, "d": 1.0, "collide": true },
-    { "type": "fridge", "x": 58.3, "z": 0.3, "w": 1.2, "d": 1.0, "collide": true },
-    { "type": "coffee", "x": 49.0, "z": 0.45, "w": 0.7, "d": 0.6 },
-    { "type": "round-table", "x": 50.5, "z": 5.0, "w": 1.5, "d": 1.5, "collide": true },
-    { "type": "round-table", "x": 55.5, "z": 5.0, "w": 1.5, "d": 1.5, "collide": true },
-    { "type": "stool", "x": 50.0, "z": 6.9, "w": 0.5, "d": 0.5 },
-    { "type": "stool", "x": 51.6, "z": 6.9, "w": 0.5, "d": 0.5 },
-    { "type": "stool", "x": 55.0, "z": 6.9, "w": 0.5, "d": 0.5 },
-    { "type": "stool", "x": 56.6, "z": 6.9, "w": 0.5, "d": 0.5 },
-    { "type": "plant", "x": 59.0, "z": 9.9, "w": 0.7, "d": 0.7, "collide": true },
-
-    { "type": "stage", "x": 0.3, "z": 17.5, "w": 2.6, "d": 8.0, "collide": true },
-    { "type": "screen", "x": 0.05, "z": 18.5, "w": 0.2, "d": 6.0 },
-    { "type": "bench", "x": 5.2, "z": 18.4, "w": 0.8, "d": 2.4, "rot": -90 },
-    { "type": "bench", "x": 5.2, "z": 22.4, "w": 0.8, "d": 2.4, "rot": -90 },
-    { "type": "bench", "x": 7.8, "z": 18.4, "w": 0.8, "d": 2.4, "rot": -90 },
-    { "type": "bench", "x": 7.8, "z": 22.4, "w": 0.8, "d": 2.4, "rot": -90 },
-    { "type": "plant", "x": 10.0, "z": 13.4, "w": 0.7, "d": 0.7, "collide": true },
-    { "type": "plant", "x": 10.0, "z": 30.9, "w": 0.7, "d": 0.7, "collide": true },
-
-    { "type": "sofa", "x": 1.0, "z": 42.4, "w": 4.2, "d": 1.2, "collide": true, "rot": 180 },
-    { "type": "sofa", "x": 6.4, "z": 42.4, "w": 4.2, "d": 1.2, "collide": true, "rot": 180 },
-    { "type": "coffee-table", "x": 2.1, "z": 39.6, "w": 2.0, "d": 1.0, "collide": true },
-    { "type": "coffee-table", "x": 7.5, "z": 39.6, "w": 2.0, "d": 1.0, "collide": true },
-    { "type": "bookshelf", "x": 0.05, "z": 36.0, "w": 0.6, "d": 3.0, "collide": true },
-    { "type": "plant", "x": 11.0, "z": 43.0, "w": 0.7, "d": 0.7, "collide": true },
-
-    { "type": "arcade", "x": 58.6, "z": 29.5, "w": 1.0, "d": 1.0, "collide": true, "rot": 90 },
-    { "type": "arcade", "x": 58.6, "z": 31.1, "w": 1.0, "d": 1.0, "collide": true, "rot": 90 },
-    { "type": "game-table", "x": 53.5, "z": 34.5, "w": 3.0, "d": 2.0, "collide": true },
-    { "type": "beanbag", "x": 52.2, "z": 40.5, "w": 1.1, "d": 1.1 },
-    { "type": "beanbag", "x": 56.2, "z": 40.5, "w": 1.1, "d": 1.1 },
-    { "type": "plant", "x": 59.0, "z": 43.0, "w": 0.7, "d": 0.7, "collide": true },
-
-    { "type": "plant", "x": 48.4, "z": 12.0, "w": 0.7, "d": 0.7, "collide": true },
-    { "type": "plant", "x": 59.0, "z": 12.0, "w": 0.7, "d": 0.7, "collide": true },
-    { "type": "bookshelf", "x": 59.35, "z": 15.0, "w": 0.6, "d": 3.0, "collide": true },
-    { "type": "water", "x": 59.2, "z": 25.5, "w": 0.6, "d": 0.6, "collide": true },
-    { "type": "plant", "x": 11.6, "z": 33.4, "w": 0.7, "d": 0.7, "collide": true }
+    {
+      "type": "meeting-table",
+      "x": 3.5,
+      "z": 3.5,
+      "w": 7,
+      "d": 2.6,
+      "collide": true
+    },
+    {
+      "type": "chair",
+      "x": 4.0,
+      "z": 2.5,
+      "w": 0.7,
+      "d": 0.7,
+      "rot": 180
+    },
+    {
+      "type": "chair",
+      "x": 6.3,
+      "z": 2.5,
+      "w": 0.7,
+      "d": 0.7,
+      "rot": 180
+    },
+    {
+      "type": "chair",
+      "x": 8.6,
+      "z": 2.5,
+      "w": 0.7,
+      "d": 0.7,
+      "rot": 180
+    },
+    {
+      "type": "chair",
+      "x": 4.0,
+      "z": 6.2,
+      "w": 0.7,
+      "d": 0.7
+    },
+    {
+      "type": "chair",
+      "x": 6.3,
+      "z": 6.2,
+      "w": 0.7,
+      "d": 0.7
+    },
+    {
+      "type": "chair",
+      "x": 8.6,
+      "z": 6.2,
+      "w": 0.7,
+      "d": 0.7
+    },
+    {
+      "type": "tv",
+      "x": 4.5,
+      "z": 0.05,
+      "w": 5,
+      "d": 0.2,
+      "collide": true
+    },
+    {
+      "type": "plant",
+      "x": 12.8,
+      "z": 0.6,
+      "w": 0.7,
+      "d": 0.7,
+      "collide": true
+    },
+    {
+      "type": "meeting-table",
+      "x": 16.8,
+      "z": 2.2,
+      "w": 2.4,
+      "d": 2.0,
+      "collide": true
+    },
+    {
+      "type": "chair",
+      "x": 15.6,
+      "z": 2.85,
+      "w": 0.7,
+      "d": 0.7,
+      "rot": 90
+    },
+    {
+      "type": "chair",
+      "x": 19.7,
+      "z": 2.85,
+      "w": 0.7,
+      "d": 0.7,
+      "rot": -90
+    },
+    {
+      "type": "chair",
+      "x": 17.65,
+      "z": 4.6,
+      "w": 0.7,
+      "d": 0.7
+    },
+    {
+      "type": "tv",
+      "x": 16.0,
+      "z": 0.05,
+      "w": 4,
+      "d": 0.2,
+      "collide": true
+    },
+    {
+      "type": "booth-desk",
+      "x": 22.6,
+      "z": 0.4,
+      "w": 3.8,
+      "d": 0.9,
+      "collide": true
+    },
+    {
+      "type": "chair",
+      "x": 24.15,
+      "z": 1.7,
+      "w": 0.7,
+      "d": 0.7,
+      "rot": 180
+    },
+    {
+      "type": "booth-desk",
+      "x": 27.6,
+      "z": 0.4,
+      "w": 3.8,
+      "d": 0.9,
+      "collide": true
+    },
+    {
+      "type": "chair",
+      "x": 29.15,
+      "z": 1.7,
+      "w": 0.7,
+      "d": 0.7,
+      "rot": 180
+    },
+    {
+      "type": "water",
+      "x": 33.7,
+      "z": 0.3,
+      "w": 0.6,
+      "d": 0.6,
+      "collide": true
+    },
+    {
+      "type": "plant",
+      "x": 35.0,
+      "z": 0.6,
+      "w": 0.7,
+      "d": 0.7,
+      "collide": true
+    },
+    {
+      "type": "sofa",
+      "x": 37.0,
+      "z": 0.4,
+      "w": 4.2,
+      "d": 1.2,
+      "collide": true
+    },
+    {
+      "type": "sofa",
+      "x": 41.4,
+      "z": 0.4,
+      "w": 4.2,
+      "d": 1.2,
+      "collide": true
+    },
+    {
+      "type": "coffee-table",
+      "x": 39.6,
+      "z": 3.0,
+      "w": 2.4,
+      "d": 1.0,
+      "collide": true
+    },
+    {
+      "type": "beanbag",
+      "x": 37.6,
+      "z": 5.6,
+      "w": 1.1,
+      "d": 1.1
+    },
+    {
+      "type": "beanbag",
+      "x": 43.4,
+      "z": 5.6,
+      "w": 1.1,
+      "d": 1.1
+    },
+    {
+      "type": "counter",
+      "x": 47.4,
+      "z": 0.3,
+      "w": 9.5,
+      "d": 1.0,
+      "collide": true
+    },
+    {
+      "type": "fridge",
+      "x": 58.3,
+      "z": 0.3,
+      "w": 1.2,
+      "d": 1.0,
+      "collide": true
+    },
+    {
+      "type": "coffee",
+      "x": 49.0,
+      "z": 0.45,
+      "w": 0.7,
+      "d": 0.6
+    },
+    {
+      "type": "round-table",
+      "x": 50.5,
+      "z": 5.0,
+      "w": 1.5,
+      "d": 1.5,
+      "collide": true
+    },
+    {
+      "type": "round-table",
+      "x": 55.5,
+      "z": 5.0,
+      "w": 1.5,
+      "d": 1.5,
+      "collide": true
+    },
+    {
+      "type": "stool",
+      "x": 50.0,
+      "z": 6.9,
+      "w": 0.5,
+      "d": 0.5
+    },
+    {
+      "type": "stool",
+      "x": 51.6,
+      "z": 6.9,
+      "w": 0.5,
+      "d": 0.5
+    },
+    {
+      "type": "stool",
+      "x": 55.0,
+      "z": 6.9,
+      "w": 0.5,
+      "d": 0.5
+    },
+    {
+      "type": "stool",
+      "x": 56.6,
+      "z": 6.9,
+      "w": 0.5,
+      "d": 0.5
+    },
+    {
+      "type": "plant",
+      "x": 59.0,
+      "z": 9.9,
+      "w": 0.7,
+      "d": 0.7,
+      "collide": true
+    },
+    {
+      "type": "stage",
+      "x": 0.3,
+      "z": 17.5,
+      "w": 2.6,
+      "d": 8.0,
+      "collide": true
+    },
+    {
+      "type": "screen",
+      "x": 0.05,
+      "z": 18.5,
+      "w": 0.2,
+      "d": 6.0
+    },
+    {
+      "type": "bench",
+      "x": 5.2,
+      "z": 18.4,
+      "w": 0.8,
+      "d": 2.4,
+      "rot": -90
+    },
+    {
+      "type": "bench",
+      "x": 5.2,
+      "z": 22.4,
+      "w": 0.8,
+      "d": 2.4,
+      "rot": -90
+    },
+    {
+      "type": "bench",
+      "x": 7.8,
+      "z": 18.4,
+      "w": 0.8,
+      "d": 2.4,
+      "rot": -90
+    },
+    {
+      "type": "bench",
+      "x": 7.8,
+      "z": 22.4,
+      "w": 0.8,
+      "d": 2.4,
+      "rot": -90
+    },
+    {
+      "type": "plant",
+      "x": 10.0,
+      "z": 13.4,
+      "w": 0.7,
+      "d": 0.7,
+      "collide": true
+    },
+    {
+      "type": "plant",
+      "x": 10.0,
+      "z": 30.9,
+      "w": 0.7,
+      "d": 0.7,
+      "collide": true
+    },
+    {
+      "type": "sofa",
+      "x": 1.0,
+      "z": 42.4,
+      "w": 4.2,
+      "d": 1.2,
+      "collide": true,
+      "rot": 180
+    },
+    {
+      "type": "sofa",
+      "x": 6.4,
+      "z": 42.4,
+      "w": 4.2,
+      "d": 1.2,
+      "collide": true,
+      "rot": 180
+    },
+    {
+      "type": "coffee-table",
+      "x": 2.1,
+      "z": 39.6,
+      "w": 2.0,
+      "d": 1.0,
+      "collide": true
+    },
+    {
+      "type": "coffee-table",
+      "x": 7.5,
+      "z": 39.6,
+      "w": 2.0,
+      "d": 1.0,
+      "collide": true
+    },
+    {
+      "type": "bookshelf",
+      "x": 0.05,
+      "z": 36.0,
+      "w": 0.6,
+      "d": 3.0,
+      "collide": true
+    },
+    {
+      "type": "plant",
+      "x": 11.0,
+      "z": 43.0,
+      "w": 0.7,
+      "d": 0.7,
+      "collide": true
+    },
+    {
+      "type": "arcade",
+      "x": 58.6,
+      "z": 29.5,
+      "w": 1.0,
+      "d": 1.0,
+      "collide": true,
+      "rot": 90
+    },
+    {
+      "type": "arcade",
+      "x": 58.6,
+      "z": 31.1,
+      "w": 1.0,
+      "d": 1.0,
+      "collide": true,
+      "rot": 90
+    },
+    {
+      "type": "game-table",
+      "x": 53.5,
+      "z": 34.5,
+      "w": 3.0,
+      "d": 2.0,
+      "collide": true
+    },
+    {
+      "type": "beanbag",
+      "x": 52.2,
+      "z": 40.5,
+      "w": 1.1,
+      "d": 1.1
+    },
+    {
+      "type": "beanbag",
+      "x": 56.2,
+      "z": 40.5,
+      "w": 1.1,
+      "d": 1.1
+    },
+    {
+      "type": "plant",
+      "x": 59.0,
+      "z": 43.0,
+      "w": 0.7,
+      "d": 0.7,
+      "collide": true
+    },
+    {
+      "type": "plant",
+      "x": 48.4,
+      "z": 12.0,
+      "w": 0.7,
+      "d": 0.7,
+      "collide": true
+    },
+    {
+      "type": "plant",
+      "x": 59.0,
+      "z": 12.0,
+      "w": 0.7,
+      "d": 0.7,
+      "collide": true
+    },
+    {
+      "type": "bookshelf",
+      "x": 59.35,
+      "z": 15.0,
+      "w": 0.6,
+      "d": 3.0,
+      "collide": true
+    },
+    {
+      "type": "water",
+      "x": 59.2,
+      "z": 25.5,
+      "w": 0.6,
+      "d": 0.6,
+      "collide": true
+    },
+    {
+      "type": "plant",
+      "x": 11.6,
+      "z": 33.4,
+      "w": 0.7,
+      "d": 0.7,
+      "collide": true
+    }
   ],
   "vehicles": [
-    { "id": "sepeda-1", "kind": "bike", "x": 16.0, "z": 41.0, "ry": 0 },
-    { "id": "sepeda-2", "kind": "bike", "x": 17.3, "z": 41.0, "ry": 0 },
-    { "id": "sepeda-3", "kind": "bike", "x": 18.6, "z": 41.0, "ry": 0 },
-    { "id": "mobil-1", "kind": "car", "x": 23.0, "z": 40.6, "ry": 0 },
-    { "id": "mobil-2", "kind": "car", "x": 27.0, "z": 40.6, "ry": 0 },
-    { "id": "sepeda-4", "kind": "bike", "x": 57.6, "z": 24.0, "ry": 1.5708 }
+    {
+      "id": "sepeda-1",
+      "kind": "bike",
+      "x": 16.0,
+      "z": 41.0,
+      "ry": 0
+    },
+    {
+      "id": "sepeda-2",
+      "kind": "bike",
+      "x": 17.3,
+      "z": 41.0,
+      "ry": 0
+    },
+    {
+      "id": "sepeda-3",
+      "kind": "bike",
+      "x": 18.6,
+      "z": 41.0,
+      "ry": 0
+    },
+    {
+      "id": "mobil-1",
+      "kind": "car",
+      "x": 23.0,
+      "z": 40.6,
+      "ry": 0
+    },
+    {
+      "id": "mobil-2",
+      "kind": "car",
+      "x": 27.0,
+      "z": 40.6,
+      "ry": 0
+    },
+    {
+      "id": "sepeda-4",
+      "kind": "bike",
+      "x": 57.6,
+      "z": 24.0,
+      "ry": 1.5708
+    }
   ],
   "decor": [
-    { "type": "neon", "text": "HUDDLESPACE", "brand": true, "x": 34, "z": -0.1, "face": "S", "color": "#ff7eb6", "size": 0.8 },
-    { "type": "neon", "text": "PANTRY", "x": 55.5, "z": 11.25, "y": 1.7, "face": "S", "color": "#ffd36e", "size": 0.6 },
-    { "type": "neon", "text": "SANTAI", "x": 44.6, "z": 9.25, "y": 1.7, "face": "S", "color": "#b6ff9e", "size": 0.55 },
-    { "type": "neon", "text": "GAME", "x": 49.75, "z": 32, "face": "W", "color": "#7ef0ff", "size": 0.6 },
-    { "type": "neon", "text": "PRESENTASI", "x": 0.1, "z": 28.5, "face": "E", "color": "#ffb36e", "size": 0.5 },
-    { "type": "neon", "text": "LOUNGE", "x": 0.1, "z": 39.5, "face": "E", "color": "#ff9ecf", "size": 0.5 },
-    { "type": "neon", "text": "BOXING", "x": 42.5, "z": 37.1, "face": "S", "color": "#ff8a5c", "size": 0.55 }
-  ]
+    {
+      "type": "neon",
+      "text": "HUDDLESPACE",
+      "brand": true,
+      "x": 34,
+      "z": -0.1,
+      "face": "S",
+      "color": "#ff7eb6",
+      "size": 0.8
+    },
+    {
+      "type": "neon",
+      "text": "PANTRY",
+      "x": 55.5,
+      "z": 11.25,
+      "y": 1.7,
+      "face": "S",
+      "color": "#ffd36e",
+      "size": 0.6
+    },
+    {
+      "type": "neon",
+      "text": "SANTAI",
+      "x": 44.6,
+      "z": 9.25,
+      "y": 1.7,
+      "face": "S",
+      "color": "#b6ff9e",
+      "size": 0.55
+    },
+    {
+      "type": "neon",
+      "text": "GAME",
+      "x": 49.75,
+      "z": 32,
+      "face": "W",
+      "color": "#7ef0ff",
+      "size": 0.6
+    },
+    {
+      "type": "neon",
+      "text": "PRESENTASI",
+      "x": 0.1,
+      "z": 28.5,
+      "face": "E",
+      "color": "#ffb36e",
+      "size": 0.5
+    },
+    {
+      "type": "neon",
+      "text": "LOUNGE",
+      "x": 0.1,
+      "z": 39.5,
+      "face": "E",
+      "color": "#ff9ecf",
+      "size": 0.5
+    },
+    {
+      "type": "neon",
+      "text": "BOXING",
+      "x": 42.5,
+      "z": 37.1,
+      "face": "S",
+      "color": "#ff8a5c",
+      "size": 0.55
+    }
+  ],
+  "announceSpot": {
+    "x": 52.5,
+    "z": 24.5,
+    "r": 1.3,
+    "label": "Titik Pengumuman"
+  }
 }

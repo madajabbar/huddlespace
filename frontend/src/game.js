@@ -1062,6 +1062,26 @@ export class Game {
     this.toaUi.openCompose((text) => this.net.send({ t: 'toa', text }));
   }
 
+  /** Pengumuman suara dari titik pengumuman: nyalakan mic dulu bila mati. */
+  async startAnnounce() {
+    if (this.toa) {
+      this.hud.toast(this.toa.id === this.me.id ? 'Pengumumanmu masih menyala.' : `${this.toa.name} sedang mengumumkan. Tunggu sampai selesai.`);
+      return;
+    }
+    const wait = this.toaWait();
+    if (wait > 0) { this.hud.toast(`Pengumuman bisa dipakai lagi ${wait} detik lagi.`); return; }
+    if (!this.media.mic) {
+      await this.toggleMic();
+      if (!this.media.mic) return; // izin ditolak / gagal: pesan sudah tampil
+    }
+    this.net.send({ t: 'announce' });
+  }
+
+  inAnnounceSpot() {
+    const spot = this.world && this.world.announceSpot;
+    return !!(spot && Math.hypot(this.pos.x - spot.x, this.pos.z - spot.z) <= spot.r);
+  }
+
   stopToa() {
     if (!this.toa) return;
     this.net.send({ t: 'toa_stop' });
@@ -1076,7 +1096,8 @@ export class Game {
       if (toa.id === this.me.id) this.toaLastAt = this.now() - Math.max(0, TOA_MAX_SECS_UI - (toa.secs_left || 0));
       this.gamesUi.close();
     } else {
-      // Toa berhenti: tutup semua koneksi audio & banner.
+      // Toa berhenti: tutup semua koneksi audio & banner, volume normal lagi.
+      this.media.setDuck(false);
       this.closeToaConn();
       this.closeToaConns();
       this.toaBlocked = false;
@@ -1090,6 +1111,9 @@ export class Game {
       endAt: this.toaEndAt,
     });
     this.updateToaButton();
+    // Pengumuman di atas percakapan space (tidak diputus, hanya diturunkan).
+    this.media.setDuck(toa.id !== this.me.id && !!toa.mic, toa.id);
+    if (this.toaEl) this.toaEl.volume = 1;
     this.syncToa();
   }
 
@@ -1369,6 +1393,14 @@ export class Game {
       out.push({ kind: 'games', sid: s.id, phase: s.phase, turn: s.turn === this.me.id, kindGame: s.kind });
       break;
     }
+    const spot = this.world.announceSpot;
+    if (spot && Math.hypot(x - spot.x, pz - spot.z) <= spot.r) {
+      out.push({
+        kind: 'announce', label: spot.label,
+        active: !!this.toa, mine: !!(this.toa && this.toa.id === this.me.id),
+        byName: this.toa ? this.toa.name : '', wait: this.toa ? 0 : this.toaWait(),
+      });
+    }
     if (this.vehicle) return [{ kind: 'driving', vehicle: this.vehicleKind(this.vehicle) }, ...out];
     if (this.seat) out.push({ kind: 'seated' });
     const z = this.zoneAt(x, pz);
@@ -1435,6 +1467,8 @@ export class Game {
       }
       case 'interact': this.interact(); break;
       case 'games': this.openGames(); break;
+      case 'announce': this.startAnnounce(); break;
+      case 'announce-stop': this.stopToa(); break;
       default: break;
     }
     this.focusScene();
@@ -1897,6 +1931,11 @@ export class Game {
       if (!this.lastUi || now - this.lastUi > 0.1) {
         this.lastUi = now;
         // Indikator lagi ngomong (lokal, dari analyser mic/stream remote).
+        const inSpot = this.inAnnounceSpot();
+        if (inSpot && !this.wasInSpot && !this.toa) {
+          this.hud.toast('📢 Kamu di Titik Pengumuman. Pakai kartu aksi untuk pengumuman suara sekantor.', { timeout: 4500 });
+        }
+        this.wasInSpot = inSpot;
         const speaking = this.media.pollSpeaking();
         for (const p of this.players.values()) p.av.setSpeaking(speaking.has(p.id));
         this.mediaUi.setSpeaking(speaking, this.me.id);

@@ -33,8 +33,12 @@ export class ToaUi {
     }
     this.el.classList.remove('hidden');
     this.endAt = opts.endAt;
-    this.who.textContent = `${toa.name} · TOA ${spaceName().toUpperCase()}`;
-    this.text.textContent = toa.text;
+    const voice = toa.kind === 'voice';
+    this.icon.textContent = voice ? '🎙️' : '📢';
+    this.who.textContent = voice
+      ? `${toa.name} · PENGUMUMAN SUARA ${spaceName().toUpperCase()}`
+      : `${toa.name} · TOA ${spaceName().toUpperCase()}`;
+    this.text.textContent = voice ? 'sedang mengumumkan dengan suara — dengarkan' : toa.text;
     const mine = !!opts.mine;
     this.stopBtn.classList.toggle('hidden', !mine);
     this.adminBtn.classList.toggle('hidden', mine || !opts.isAdmin);

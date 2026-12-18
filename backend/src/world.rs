@@ -205,6 +205,28 @@ impl Furniture {
     }
 }
 
+/// Titik pengumuman suara: lingkaran kecil di denah. Berdiri di dalamnya
+/// membuka mode pengumuman suara sekantor (seperti toa, tapi ngomong).
+#[derive(Debug, Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnnounceSpot {
+    pub x: f64,
+    pub z: f64,
+    pub r: f64,
+    #[serde(default = "default_announce_label")]
+    pub label: String,
+}
+
+fn default_announce_label() -> String {
+    "Titik Pengumuman".into()
+}
+
+impl AnnounceSpot {
+    pub fn contains(&self, x: f64, z: f64) -> bool {
+        (x - self.x).powi(2) + (z - self.z).powi(2) <= self.r * self.r
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorldDef {
@@ -224,6 +246,8 @@ pub struct WorldDef {
     pub vehicles: Vec<VehicleDef>,
     #[serde(default)]
     pub decor: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub announce_spot: Option<AnnounceSpot>,
 }
 
 impl WorldDef {
@@ -298,6 +322,8 @@ pub struct World {
     pub grid: GridState,
     pub vehicles: Vec<VehicleDef>,
     pub seats: Vec<Seat>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub announce_spot: Option<AnnounceSpot>,
     /// Persegi padat (dinding + furnitur yang bertabrakan).
     #[serde(skip)]
     pub solids: Vec<Rect>,
@@ -599,6 +625,7 @@ impl World {
             },
             vehicles: def.vehicles.clone(),
             seats,
+            announce_spot: def.announce_spot.clone(),
             solids,
             hard_solids,
             low_solids,

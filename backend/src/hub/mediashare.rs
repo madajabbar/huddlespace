@@ -122,11 +122,6 @@ impl Hub {
             .collect()
     }
 
-    pub(super) fn mediashare_view_for(&self, id: PlayerId, now: Instant) -> Option<ShareView> {
-        let zone = self.zone_of(id)?;
-        self.mediashares.get(&zone).map(|s| s.view(&zone, now))
-    }
-
     fn mediashare_msg(&self, zone: &str, now: Instant) -> Outbox {
         let share = self.mediashares.get(zone).map(|s| s.view(zone, now));
         self.share_occupants(zone)

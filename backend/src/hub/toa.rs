@@ -21,6 +21,8 @@ pub(super) struct Toa {
     pub by: PlayerId,
     pub name: String,
     pub text: String,
+    /// "text" | "voice"
+    pub kind: String,
     pub until: Instant,
 }
 
@@ -35,6 +37,7 @@ impl Hub {
             id: t.by,
             name: t.name.clone(),
             text: t.text.clone(),
+            kind: t.kind.clone(),
             secs_left: t.until.saturating_duration_since(now).as_secs_f64(),
             mic: self.players.get(&t.by).is_some_and(|p| p.mic),
         })
@@ -73,21 +76,73 @@ impl Hub {
                 },
             );
         }
+        self.start_toa(id, "text", text.clone(), now, ("toa", text))
+    }
+
+    /// Pengumuman suara dari lingkaran titik pengumuman di denah. Aturan sama
+    /// dengan toa teks (satu sekaligus, maks 30 detik, cooldown 60 detik,
+    /// audit, admin bisa mematikan), plus: harus berdiri di lingkaran dan
+    /// mic menyala. Suara disiarkan ke semua orang online lewat jalur toa
+    /// yang sama (peer space tetap terhubung, volume percakapan diturunkan
+    /// di klien selama pengumuman).
+    pub(super) fn handle_announce(&mut self, id: PlayerId, now: Instant) -> Outbox {
+        let Some(spot) = self.world.announce_spot.clone() else {
+            return err(id, "Titik pengumuman belum diatur di denah ini.");
+        };
+        let p = &self.players[&id];
+        if !spot.contains(p.x, p.z) {
+            return err(
+                id,
+                &format!(
+                    "Berdiri dulu di lingkaran {} untuk mengumumkan dengan suara.",
+                    spot.label
+                ),
+            );
+        }
+        if !p.mic {
+            return err(id, "Nyalakan mic dulu untuk pengumuman suara.");
+        }
+        if let Some(t) = &self.toa {
+            return err(
+                id,
+                &if t.by == id {
+                    "Pengumumanmu masih menyala.".to_string()
+                } else {
+                    format!("{} sedang mengumumkan. Tunggu sampai selesai.", t.name)
+                },
+            );
+        }
+        let detail = format!("pengumuman suara dari {}", spot.label);
+        self.start_toa(id, "voice", String::new(), now, ("announce_voice", detail))
+    }
+
+    fn start_toa(
+        &mut self,
+        id: PlayerId,
+        kind: &str,
+        text: String,
+        now: Instant,
+        audit: (&str, String),
+    ) -> Outbox {
         let p = self.players.get_mut(&id).unwrap();
         if let Some(last) = p.toa_last {
             let since = now.saturating_duration_since(last);
             if since < TOA_COOLDOWN {
                 let wait = (TOA_COOLDOWN - since).as_secs().max(1);
-                return err(id, &format!("Toa bisa dipakai lagi {wait} detik lagi."));
+                return err(
+                    id,
+                    &format!("Pengumuman bisa dipakai lagi {wait} detik lagi."),
+                );
             }
         }
         p.toa_last = Some(now);
         let name = p.info.name.clone();
-        let _ = self.db.audit(Some(id), "toa", &text);
+        let _ = self.db.audit(Some(id), audit.0, &audit.1);
         self.toa = Some(Toa {
             by: id,
             name,
             text,
+            kind: kind.to_string(),
             until: now + Duration::from_secs(TOA_MAX_SECS),
         });
         self.toa_msg(now)
@@ -286,5 +341,34 @@ mod tests {
             out.iter()
                 .any(|(to, m)| *to == 2 && matches!(m, ServerMsg::Toa { toa: None }))
         );
+    }
+
+    #[test]
+    fn voice_announce_requires_spot_and_mic_and_is_audited() {
+        let mut s = setup(2);
+        // Di luar lingkaran: ditolak.
+        assert!(has_error(&s.send(1, ClientMsg::Announce), 1));
+        // Jalan ke titik pengumuman (52.5, 24.5) dari spawn timur.
+        s.walk(1, &[(52.5, 24.5)]);
+        // Mic mati: ditolak.
+        assert!(has_error(&s.send(1, ClientMsg::Announce), 1));
+        s.send(
+            1,
+            ClientMsg::Media {
+                mic: true,
+                cam: false,
+            },
+        );
+        let out = s.send(1, ClientMsg::Announce);
+        for id in [1, 2] {
+            assert!(out.iter().any(|(to, m)| *to == id
+                && matches!(m, ServerMsg::Toa { toa: Some(t) } if t.kind == "voice" && t.id == 1)),
+                "P{id} tahu siapa yang mengumumkan");
+        }
+        let audit = s.db.recent_audit(5).unwrap();
+        assert!(audit.iter().any(|a| a.action == "announce_voice"));
+        // Berhenti sendiri; cooldown berlaku sama seperti toa.
+        s.send(1, ClientMsg::ToaStop { id: None });
+        assert!(has_error(&s.send(1, ClientMsg::Announce), 1), "cooldown");
     }
 }
