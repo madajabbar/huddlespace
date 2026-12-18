@@ -998,3 +998,30 @@ Brief: `BRIEF-ADMIN-KAMERA.md`. Tiga hal dari uji langsung Mada.
 - Kedip kamera di kamera/lampu sungguhan Mada (lihat di atas).
 - Tampilan visual panel admin bagian pengguna di browser sungguhan.
 
+## Kamera berdenyut opak-transparan (18 Des 2026, koreksi diagnosis)
+
+- Bukti rekaman layar Mada: tile kamera sendiri bergantian opak penuh lalu
+  transparan +-setengah detik sekali (lantai kayu 3D tembus terlihat, baju
+  hitam jadi cokelat pudar); kecerahan tile berosilasi dua tingkat
+  119 <-> 126 tiap +-0,45 detik. Jadi yang berdenyut opacity tile, bukan
+  auto-exposure kamera; 25 fps tetap (commit 9ef6fb7) tidak menyentuh akar ini.
+- Akar masalah: `mediaUi.js` memanggil
+  `classList.toggle('pending', w.conn && w.conn !== 'connected')`. Tile
+  sendiri tidak punya `conn`, jadi argumen kedua `undefined`, dan
+  `toggle(nama, undefined)` MEMBALIK kelas tiap panggilan. Render berkala
+  membuat kelas `pending` (`.tile.pending { opacity: .6 }`) nyala-mati
+  bergantian pada tile sendiri.
+- Perbaikan: argumen dipaksa boolean (`!!w.conn && ...`) sehingga pending
+  hanya untuk peer yang belum connected; CSS mengunci `.tile.cam` dan
+  `.tile.cam.pending` ke `opacity: 1` supaya video siapa pun tidak tembus
+  pandang. Audit toggle lain dengan `&&`/`||`: tidak ada pola undefined lain.
+- Tambahan aman di `media.js`: setelah track kamera didapat,
+  `stabilizeExposure()` mencoba `powerLineFrequency: 50` bila didukung
+  capabilities, dan `exposureMode: 'manual'` hanya bila didukung DAN
+  `exposureTime` saat ini terbaca serta dalam rentang capabilities (dikunci
+  pada nilai saat itu, bukan tebakan). Semua dibungkus try/catch dan dicatat
+  `console.info`; kegagalan tidak menggagalkan kamera.
+- Belum terverifikasi: rekaman baru dari kamera/lampu sungguhan Mada setelah
+  perbaikan ini (refresh halaman, nyalakan kamera, amati tile sendiri dan
+  console.info constraint exposure). Verifikasi akhir menunggu itu.
+

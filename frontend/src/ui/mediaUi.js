@@ -92,7 +92,10 @@ export class MediaUi {
       }
       t.el.classList.toggle('cam', !!w.track);
       t.el.classList.toggle('self', !!w.self);
-      t.el.classList.toggle('pending', w.conn && w.conn !== 'connected');
+      // !! penting: tile sendiri tidak punya conn; toggle(nama, undefined)
+      // MEMBALIK kelas tiap render, sehingga tile sendiri berdenyut
+      // opak<->transparan (.tile.pending opacity .6) tiap render berkala.
+      t.el.classList.toggle('pending', !!w.conn && w.conn !== 'connected');
       t.el.title = w.conn && w.conn !== 'connected' ? `Menyambung (${w.conn})…` : w.name;
       setVideo(t.video, w.track);
       t.label.textContent = `${micIcon(w.mic)} ${w.name}`;

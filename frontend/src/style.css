@@ -322,6 +322,9 @@ kbd {
 .tile.cam.self video { transform: scaleX(-1); }
 .tile.cam .lbl { position: absolute; left: 0; right: 0; bottom: 0; padding: 3px 7px; background: linear-gradient(transparent, rgba(29,20,17,.85)); }
 .tile.pending { opacity: .6; border-style: dashed; }
+/* Tile kamera selalu opak penuh: pending hanya penanda peer menyambung,
+   tidak boleh membuat video siapa pun tembus pandang. */
+.tile.cam, .tile.cam.pending { opacity: 1; }
 .rec-badges { display: flex; flex-direction: column; gap: 4px; align-items: center; pointer-events: auto; }
 .rec-badge { display: flex; align-items: center; gap: 8px; padding: 5px 12px; border-radius: 99px; background: rgba(120, 24, 28, .88); border: 1px solid #ff6b6b; color: #fff; font-size: 12px; font-weight: 700; box-shadow: 0 0 18px rgba(255, 80, 80, .35); }
 .rec-badge .dot { width: 9px; height: 9px; border-radius: 50%; background: #ff3b3b; animation: recPulse 1.2s infinite; }
