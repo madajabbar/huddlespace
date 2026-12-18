@@ -22,6 +22,7 @@ import { Toolbar } from './ui/toolbar.js';
 import { MediaUi } from './ui/mediaUi.js';
 import { ToaUi } from './ui/toaUi.js';
 import { GamesUi } from './ui/gamesUi.js';
+import { ProfilePopup } from './ui/profile.js';
 import { openAvatarEditor } from './ui/avatarEditor.js';
 import { openEmailDialog } from './ui/emailUi.js';
 import { openAdmin } from './ui/admin.js';
@@ -150,6 +151,7 @@ export class Game {
       onToggle: () => setTimeout(() => this.resize(), 260),
       focusScene: () => this.focusScene(),
       onGames: () => this.openGames(),
+      onPerson: (id) => this.openProfile(id),
     });
     this.minimap = new Minimap(this.stage, { onClick: (x, z) => this.walkTo(x, z) });
     this.mediaUi = new MediaUi(this.stage, {
@@ -162,6 +164,11 @@ export class Game {
       onStop: () => this.stopToa(),
       onAdminStop: () => { if (this.toa) this.net.send({ t: 'toa_stop', id: this.toa.id }); },
       onActivateAudio: () => this.resumeToaAudio(),
+    });
+    this.profilePop = new ProfilePopup(this.stage, {
+      onPoke: (id) => this.net.send({ t: 'poke', to: id }),
+      onWave: () => this.net.send({ t: 'wave' }),
+      focusScene: () => this.focusScene(),
     });
     this.gamesUi = new GamesUi(this.stage, {
       onAction: (act, ...args) => this.gameAction(act, ...args),
@@ -555,6 +562,15 @@ export class Game {
         if (p) p.av.wave(this.now());
         break;
       }
+      case 'poke': {
+        const target = this.players.get(m.to);
+        if (target) target.av.pokeMark(this.now());
+        if (m.to === this.me.id) {
+          this.hud.toast(`👉 ${m.name} mencolekmu!`, { timeout: 5000 });
+          this.panel.addSystem(`${m.name} mencolekmu`);
+        }
+        break;
+      }
       case 'gesture': {
         const p = this.players.get(m.id);
         if (p) p.av.gesture(m.kind, this.now());
@@ -743,7 +759,7 @@ export class Game {
       const z = this.zoneAt(p.x, p.z);
       const f = p.flags;
       return {
-        id: p.id, name: p.name, status: p.status, avatar: p.avatar, isAdmin: p.isAdmin,
+        id: p.id, name: p.name, status: p.status, avatar: p.avatar, isAdmin: p.isAdmin, photo: p.photo,
         where: z ? z.name : KIND_LABEL.open,
         connected: this.peers.has(p.id), isMe: p.id === this.me.id, desk: deskName.get(p.id),
         media: [f.mic ? '🎙️' : '🔇', f.cam ? '📷' : '', f.screen ? '🖥️' : '', f.recording ? '🔴' : ''].join(''),
@@ -751,6 +767,22 @@ export class Game {
     }).sort((a, b) => a.name.localeCompare(b.name));
     this.panel.setPeople(list);
     this.updateSpaceUi();
+  }
+
+  /** Popup profil orang lain (klik avatar di map / nama di panel Orang). */
+  openProfile(id) {
+    const p = this.players.get(id);
+    if (!p || id === this.me.id) return;
+    const z = this.zoneAt(p.x, p.z);
+    const claim = this.claims.find((c) => c.owner === id);
+    const deskZone = claim ? this.zoneById(claim.desk) : null;
+    this.profilePop.open({
+      id: p.id, name: p.name, status: p.status, isAdmin: p.isAdmin,
+      where: z ? z.name : KIND_LABEL.open,
+      desk: deskZone ? deskZone.name : null,
+      connected: this.peers.has(id),
+      photoUrl: photoUrl(p.photo),
+    });
   }
 
   // ---------- Aksi ----------
@@ -1599,6 +1631,15 @@ export class Game {
     const ndc = new THREE.Vector2(((cx - rect.left) / rect.width) * 2 - 1, -((cy - rect.top) / rect.height) * 2 + 1);
     const ray = new THREE.Raycaster();
     ray.setFromCamera(ndc, this.camera);
+    // Klik avatar orang lain = popup profil (bukan jalan ke sana).
+    const roots = [...this.players.values()].filter((p) => p.id !== this.me.id).map((p) => p.av.root);
+    const hits = ray.intersectObjects(roots, true);
+    if (hits.length) {
+      let node = hits[0].object;
+      while (node && !roots.includes(node)) node = node.parent;
+      const owner = [...this.players.values()].find((p) => p.av.root === node);
+      if (owner) { this.openProfile(owner.id); return; }
+    }
     const hit = new THREE.Vector3();
     if (!ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit)) return;
     this.walkTo(hit.x, hit.z);

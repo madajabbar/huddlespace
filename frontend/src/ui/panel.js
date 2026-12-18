@@ -5,12 +5,13 @@ import { h, STATUS_LABEL, KIND_LABEL, timeStr } from '../util.js';
 const SCOPE_ICON = { desk: '💺', room: '🚪', open: '🌆' };
 
 export class Panel {
-  constructor(app, { onSend, onToggle, focusScene, onGames }) {
+  constructor(app, { onSend, onToggle, focusScene, onGames, onPerson }) {
     this.app = app;
     this.onSend = onSend;
     this.onToggle = onToggle;
     this.focusScene = focusScene;
     this.onGames = onGames;
+    this.onPerson = onPerson;
     this.tab = 'chat';
     this.unread = 0;
 
@@ -128,7 +129,11 @@ export class Panel {
     const me = people.filter((p) => p.isMe);
     const on = people.filter((p) => !p.isMe && p.connected);
     const off = people.filter((p) => !p.isMe && !p.connected);
-    const row = (p) => h('div', { class: 'person' },
+    const row = (p) => h('div', {
+        class: `person${p.isMe ? '' : ' clickable'}`,
+        title: p.isMe ? '' : `Lihat profil ${p.name}`,
+        onclick: p.isMe ? null : () => this.onPerson && this.onPerson(p.id),
+      },
       h('div', { class: 'avatar-dot', style: { background: `linear-gradient(180deg, ${p.avatar.hair_color} 0 32%, ${p.avatar.skin} 32% 62%, ${p.avatar.shirt} 62%)` } },
         h('span', { class: `dot ${p.status}` })),
       h('div', { class: 'info' },

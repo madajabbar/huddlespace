@@ -37,6 +37,8 @@ const CHAT_WINDOW: Duration = Duration::from_secs(5);
 const CHAT_MAX_IN_WINDOW: usize = 6;
 const GESTURE_MIN_GAP: Duration = Duration::from_millis(250);
 const KNOCK_MIN_GAP: Duration = Duration::from_secs(3);
+/// Jeda minimum colek untuk pasangan pengirim→tujuan yang sama (anti-spam).
+const POKE_COOLDOWN: Duration = Duration::from_secs(5);
 /// Seberapa dekat (m) ke garis meja untuk bisa mengetuk.
 const KNOCK_RANGE: f64 = 2.0;
 /// Batas dt untuk cek kecepatan: setelah diam lama, gerakan pertama tetap kecil.
@@ -161,6 +163,8 @@ pub struct Hub {
     rng: u64,
     /// Nama ruang (cache dari tabel settings).
     space_name: String,
+    /// Colek terakhir per pasangan (pengirim, tujuan) untuk cooldown anti-spam.
+    poke_last: HashMap<(PlayerId, PlayerId), Instant>,
 }
 
 fn parse_grid(s: &str) -> Option<(u32, u32)> {
@@ -216,6 +220,7 @@ impl Hub {
                 OsRng.next_u64() | 1
             },
             space_name,
+            poke_last: HashMap::new(),
         })
     }
 
@@ -510,6 +515,7 @@ impl Hub {
                 }
                 self.broadcast(ServerMsg::Wave { id }, None)
             }
+            ClientMsg::Poke { to } => self.handle_poke(id, to, now),
             ClientMsg::Dance { on } => {
                 let p = self.players.get_mut(&id).unwrap();
                 if p.dancing == on {
@@ -584,6 +590,42 @@ impl Hub {
             ClientMsg::GameReact => self.game_react(id, now),
             ClientMsg::Ping => vec![(id, ServerMsg::Pong)],
         }
+    }
+
+    /// Colek: validasi pengirim & tujuan online, bukan diri sendiri, cooldown
+    /// per pasangan. Tujuan dapat toast + penanda, pengirim animasi wave
+    /// (disiarkan seperti wave biasa) dan penanda di atas tujuan.
+    fn handle_poke(&mut self, id: PlayerId, to: PlayerId, now: Instant) -> Outbox {
+        if to == id {
+            return err(id, "Tidak bisa mencolek diri sendiri.");
+        }
+        let Some(target) = self.players.get(&to) else {
+            return err(id, "Orang itu sedang tidak online.");
+        };
+        let target_name = target.info.name.clone();
+        if let Some(last) = self.poke_last.get(&(id, to)) {
+            let since = now.saturating_duration_since(*last);
+            if since < POKE_COOLDOWN {
+                let wait = (POKE_COOLDOWN - since).as_secs().max(1);
+                return err(
+                    id,
+                    &format!("Baru saja mencolek {target_name}. Tunggu {wait} detik lagi."),
+                );
+            }
+        }
+        self.poke_last.insert((id, to), now);
+        let name = self.players[&id].info.name.clone();
+        let mut out = self.broadcast(ServerMsg::Wave { id }, None);
+        let poke = ServerMsg::Poke { from: id, to, name };
+        out.push((to, poke.clone()));
+        out.push((id, poke));
+        out.push((
+            id,
+            ServerMsg::Notice {
+                message: format!("Kamu mencolek {target_name} 👋"),
+            },
+        ));
+        out
     }
 
     fn gesture_ok(&mut self, id: PlayerId, now: Instant) -> bool {
@@ -1497,5 +1539,41 @@ mod tests {
         s.send(2, ClientMsg::Claim);
         s.h.set_grid(1, 1, 1, false).unwrap();
         assert_eq!(s.h.claim_views().len(), 1);
+    }
+
+    #[test]
+    fn poke_notifies_target_waves_and_cools_down_per_pair() {
+        let mut s = setup(3);
+        let out = s.send(1, ClientMsg::Poke { to: 2 });
+        assert!(
+            out.iter()
+                .any(|(to, m)| *to == 2 && matches!(m, ServerMsg::Poke { from: 1, to: 2, .. })),
+            "tujuan dapat colek"
+        );
+        assert!(
+            out.iter()
+                .any(|(to, m)| *to == 1 && matches!(m, ServerMsg::Poke { from: 1, to: 2, .. })),
+            "pengirim dapat penanda"
+        );
+        assert!(
+            !out.iter()
+                .any(|(to, m)| *to == 3 && matches!(m, ServerMsg::Poke { .. })),
+            "orang lain tidak dapat toast colek"
+        );
+        assert!(
+            out.iter()
+                .any(|(_, m)| matches!(m, ServerMsg::Wave { id: 1 })),
+            "wave pengirim disiarkan"
+        );
+        // Cooldown pasangan yang sama, tapi pasangan lain boleh.
+        assert!(has_error(&s.send(1, ClientMsg::Poke { to: 2 }), 1));
+        assert!(!has_error(&s.send(1, ClientMsg::Poke { to: 3 }), 1));
+        assert!(!has_error(&s.send(2, ClientMsg::Poke { to: 1 }), 2));
+        // Diri sendiri & yang tidak online ditolak.
+        assert!(has_error(&s.send(1, ClientMsg::Poke { to: 1 }), 1));
+        assert!(has_error(&s.send(1, ClientMsg::Poke { to: 99 }), 1));
+        // Setelah cooldown lewat boleh lagi.
+        s.t += POKE_COOLDOWN;
+        assert!(!has_error(&s.send(1, ClientMsg::Poke { to: 2 }), 1));
     }
 }

@@ -367,6 +367,23 @@ export class Avatar {
     this.waveUntil = now + 2.2;
   }
 
+  /** Penanda colek: cincin + tanda seru melompat di atas kepala sebentar. */
+  pokeMark(now) {
+    this.pokeUntil = now + 2.6;
+    if (!this.pokeRing) {
+      const ring = new THREE.Mesh(
+        new THREE.RingGeometry(0.42, 0.55, 40),
+        new THREE.MeshBasicMaterial({ color: '#ffd36e', transparent: true, opacity: 0.95, side: THREE.DoubleSide, depthWrite: false }),
+      );
+      ring.rotation.x = -Math.PI / 2;
+      ring.position.y = 0.03;
+      ring.renderOrder = 5;
+      this.pokeRing = ring;
+      this.root.add(ring);
+    }
+    this.pokeRing.visible = true;
+  }
+
   gesture(kind, now) {
     const dur = GESTURE_DUR[kind];
     if (!dur) return;
@@ -504,6 +521,15 @@ export class Avatar {
     this.head.rotation.set(0, 0, 0);
     this.thumb.visible = false;
     let lift = 0;
+    if (this.pokeRing) {
+      const left = (this.pokeUntil || 0) - now;
+      this.pokeRing.visible = left > 0;
+      if (left > 0) {
+        const pulse = 1 + Math.sin(now * 10) * 0.18;
+        this.pokeRing.scale.set(pulse, pulse, 1);
+        this.pokeRing.material.opacity = Math.min(0.95, left);
+      }
+    }
 
     if (this.pose === 'sit') {
       // Pinggul di atas dudukan, paha ke depan, tangan di pangkuan.

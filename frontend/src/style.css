@@ -566,3 +566,19 @@ canvas.boxing { cursor: crosshair; }
 .lp-closing { text-align: center; margin: 48px clamp(16px, 5vw, 64px); padding: 44px 20px; border-radius: 24px; color: #fff8ec; background: linear-gradient(135deg, #0e7c66, #17323b 60%, #5b2a4a); }
 .lp-closing p { margin: 0 0 22px; opacity: .9; }
 .lp-footer { text-align: center; padding: 0 16px 34px; font-size: 13px; color: #6b7f85; }
+
+/* Popup profil karakter */
+.profile-pop{position:absolute;right:16px;bottom:96px;width:280px;max-width:calc(100vw - 32px);padding:14px;border-radius:16px;z-index:40}
+.profile-head{display:flex;gap:10px;align-items:flex-start}
+.profile-photo{width:52px;height:52px;border-radius:50%;object-fit:cover;flex:none}
+.profile-photo.empty{display:flex;align-items:center;justify-content:center;background:rgba(255,255,255,.12);font-size:26px}
+.profile-id{flex:1;min-width:0}
+.profile-name{font-weight:800;font-size:17px;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.profile-sub{opacity:.85;font-size:13px;margin-top:2px}
+.pill.admin{background:rgba(255,211,110,.25);color:#ffd36e}
+.profile-rows{margin:12px 0;display:grid;gap:6px;font-size:13px}
+.profile-rows>div{display:flex;justify-content:space-between;gap:12px}
+.profile-rows span{opacity:.7}
+.profile-actions{display:flex;gap:8px}
+.person.clickable{cursor:pointer}
+.person.clickable:hover{background:rgba(255,255,255,.07)}

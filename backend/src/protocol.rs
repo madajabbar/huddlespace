@@ -26,6 +26,10 @@ pub enum ClientMsg {
         text: String,
     },
     Wave,
+    /// Colek satu orang (dari popup profil): notifikasi + wave ke tujuan.
+    Poke {
+        to: PlayerId,
+    },
     Dance {
         on: bool,
     },
@@ -291,6 +295,12 @@ pub enum ServerMsg {
     },
     Wave {
         id: PlayerId,
+    },
+    /// Colekan: dikirim ke pengirim & tujuan saja (toast + penanda di tujuan).
+    Poke {
+        from: PlayerId,
+        to: PlayerId,
+        name: String,
     },
     Dance {
         id: PlayerId,
