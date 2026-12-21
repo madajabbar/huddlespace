@@ -18,20 +18,24 @@ export class MediaUi {
     this.stageParent = stage;
     this.strip = h('div', { class: 'media-strip' });
     this.rec = h('div', { class: 'rec-badges' });
-    this.audioBtn = h('button', { class: 'btn small audio-unlock hidden', onclick: () => { this.cb.onResumeAudio(); this.cb.focusScene(); } }, '🔈 Klik untuk mengaktifkan suara');
+    this.audioBtn = h('button', { class: 'btn small audio-unlock hidden', title: 'Aktifkan suara peserta', onclick: () => { this.cb.onResumeAudio(); this.cb.focusScene(); } }, '🔈 Suara');
     this.top = h('div', { class: 'hud hud-top' }, this.rec, this.audioBtn, this.strip);
 
     this.stageVideo = h('video', { autoplay: '', playsinline: '', muted: '' });
     this.stageVideo.muted = true;
     this.stageTitle = h('div', { class: 'title' });
     this.stageTabs = h('div', { class: 'tabs' });
-    this.stageStop = h('button', { class: 'btn small danger', onclick: () => { this.cb.onStopShare(); this.cb.focusScene(); } }, '⏹ Berhenti berbagi');
-    this.stageMin = h('button', { class: 'btn small ghost', onclick: () => { this.minimized = !this.minimized; this.applyStage(true); this.cb.focusScene(); } }, 'Perkecil');
-    this.stagePip = h('button', { class: 'btn small ghost', title: 'Picture-in-picture: layar melayang di atas aplikasi lain', onclick: () => { this.togglePip(); this.cb.focusScene(); } }, '🗔 PiP');
+    this.stageStop = h('button', { class: 'btn small danger', title: 'Berhenti berbagi layar', onclick: () => { this.cb.onStopShare(); this.cb.focusScene(); } }, '⏹ Berhenti');
+    this.stageMin = h('button', { class: 'btn small ghost', title: 'Perkecil panel layar', onclick: () => { if (this.fixedPos) this.unlockFixed(); this.minimized = !this.minimized; this.applyStage(true); this.cb.focusScene(); } }, 'Perkecil');
+    this.stagePip = h('button', { class: 'btn small ghost', title: 'PiP: layar melayang di atas aplikasi lain', onclick: () => { this.togglePip(); this.cb.focusScene(); } }, '🗔 PiP');
+    // Kunci posisi (fixed) panel besar: tidak bergeser saat panel kanan
+    // dibuka/ditutup atau jendela berubah. Lepas lewat tombol yang sama.
+    this.stagePin = h('button', { class: 'btn small ghost', title: 'Kunci posisi panel besar (fixed) supaya tidak bergeser', 'aria-pressed': 'false', onclick: () => { this.toggleFixedLock(); this.cb.focusScene(); } }, '📌 Kunci');
+    this.fixedPos = null; // {x,y,w,h} dalam koordinat jendela saat terkunci
     this.stageEl = h('div', { class: 'screen-stage glass hidden' },
-      this.stageBar = h('div', { class: 'bar', title: 'Seret untuk memindahkan panel layar' }, this.stageTitle, this.stageTabs, h('div', { class: 'grow' }), this.stagePip, this.stageStop, this.stageMin),
+      this.stageBar = h('div', { class: 'bar', title: 'Seret: pindah · klik dua kali: posisi bawaan' }, this.stageTitle, this.stageTabs, h('div', { class: 'grow' }), this.stagePin, this.stagePip, this.stageStop, this.stageMin),
       h('div', { class: 'video-wrap' }, this.stageVideo),
-      this.stageResize = h('div', { class: 'stage-resize', title: 'Seret untuk mengubah ukuran panel' }));
+      this.stageResize = h('div', { class: 'stage-resize', title: 'Seret: ubah ukuran' }));
     stage.append(this.top, this.stageEl);
     this.tiles = new Map();
     this.minimized = false;
@@ -66,6 +70,7 @@ export class MediaUi {
       f.y = Math.max(0, Math.min(f.y, ph - 48));
     };
     const apply = () => {
+      if (this.fixedPos) return; // posisi fixed tidak ditimpa posisi melayang
       if (!this.floatPos) { el.style.left = el.style.top = el.style.width = el.style.height = el.style.right = el.style.bottom = ''; return; }
       clampPos();
       const f = this.floatPos;
@@ -83,6 +88,7 @@ export class MediaUi {
     };
     const drag = (handle, mode) => {
       handle.addEventListener('pointerdown', (e) => {
+        if (this.fixedPos) return; // terkunci (fixed): tidak bisa diseret/diubah ukuran
         if (e.button !== 0 || e.target.closest('button')) return;
         e.preventDefault();
         startFromCurrent();
@@ -113,7 +119,7 @@ export class MediaUi {
     drag(this.stageBar, 'move');
     drag(this.stageResize, 'resize');
     this.stageBar.addEventListener('dblclick', (e) => {
-      if (e.target.closest('button')) return;
+      if (this.fixedPos || e.target.closest('button')) return;
       this.floatPos = null;
       try { localStorage.removeItem('hs_share_float'); } catch { /* abaikan */ }
       apply();
@@ -127,23 +133,81 @@ export class MediaUi {
     try {
       if (document.pictureInPictureElement) { await document.exitPictureInPicture(); return; }
       if (!document.pictureInPictureEnabled || !v.requestPictureInPicture) {
-        if (this.cb.onToast) this.cb.onToast('Browser ini tidak mendukung Picture-in-Picture. Panel layar tetap bisa diseret dan diubah ukurannya di dalam HuddleSpace.', { type: 'error', timeout: 6000 });
+        if (this.cb.onToast) this.cb.onToast('Browser ini tidak mendukung PiP.', { type: 'error', timeout: 6000 });
         return;
       }
       if (!v.srcObject) {
-        if (this.cb.onToast) this.cb.onToast('Belum ada layar yang dibagikan untuk ditampilkan sebagai PiP.');
+        if (this.cb.onToast) this.cb.onToast('Belum ada layar untuk PiP.');
         return;
       }
       v.disablePictureInPicture = false;
       await v.requestPictureInPicture();
     } catch (e) {
-      if (this.cb.onToast) this.cb.onToast(`Picture-in-Picture gagal dibuka: ${e.message || e}`, { type: 'error', timeout: 6000 });
+      if (this.cb.onToast) this.cb.onToast(`PiP gagal dibuka: ${e.message || e}`, { type: 'error', timeout: 6000 });
     }
+  }
+
+  /** Kunci/lepas posisi fixed panel besar. */
+  toggleFixedLock() {
+    if (this.fixedPos) this.unlockFixed();
+    else this.lockFixed();
+  }
+
+  lockFixed() {
+    if (this.minimized) return;
+    const vw = window.innerWidth || this.stageParent.clientWidth || 1280;
+    const vh = window.innerHeight || this.stageParent.clientHeight || 800;
+    const barH = this.stageBar.offsetHeight || 42;
+    const aspect = Math.min(3.5, Math.max(0.4,
+      (this.stageVideo.videoWidth && this.stageVideo.videoHeight)
+        ? this.stageVideo.videoWidth / this.stageVideo.videoHeight : 16 / 9));
+    const r = this.stageEl.getBoundingClientRect();
+    // Ukuran besar proporsional mengikuti aspek sumber dan muat di
+    // jendela (tidak kepotong); posisi saat ini dipertahankan sebisa
+    // mungkin lalu dijepit ke dalam jendela.
+    let w = Math.min(r.width || vw - 32, vw - 16);
+    let hgt = w / aspect + barH;
+    if (hgt > vh - 16) { hgt = vh - 16; w = Math.max(240, (hgt - barH) * aspect); }
+    const x = Math.max(8, Math.min(r.left || 8, vw - w - 8));
+    const y = Math.max(8, Math.min(r.top || 8, vh - hgt - 8));
+    this.fixedPos = { x, y, w, h: hgt };
+    this.applyFixed();
+  }
+
+  applyFixed() {
+    if (!this.fixedPos) return;
+    const f = this.fixedPos;
+    const el = this.stageEl;
+    el.classList.add('fixed-locked');
+    el.style.position = 'fixed';
+    el.style.left = `${f.x}px`; el.style.top = `${f.y}px`;
+    el.style.width = `${f.w}px`; el.style.height = `${f.h}px`;
+    el.style.right = 'auto'; el.style.bottom = 'auto'; el.style.zIndex = '60';
+    this.stagePin.textContent = '🔓 Lepas';
+    this.stagePin.title = 'Lepas kunci posisi panel (kembali bisa diseret/diubah ukuran)';
+    this.stagePin.setAttribute('aria-pressed', 'true');
+    this.stagePin.classList.add('pin-on');
+  }
+
+  unlockFixed() {
+    if (!this.fixedPos) return;
+    this.fixedPos = null;
+    const el = this.stageEl;
+    el.classList.remove('fixed-locked');
+    el.style.position = el.style.left = el.style.top = el.style.width = el.style.height = el.style.right = el.style.bottom = el.style.zIndex = '';
+    this.stagePin.textContent = '📌 Kunci';
+    this.stagePin.title = 'Kunci posisi panel besar (fixed) supaya tidak bergeser';
+    this.stagePin.setAttribute('aria-pressed', 'false');
+    this.stagePin.classList.remove('pin-on');
+    this.applyStage();
   }
 
   applyStage(fromToggle = false) {
     this.stageEl.classList.toggle('mini', this.minimized);
     this.stageMin.textContent = this.minimized ? 'Perbesar' : 'Perkecil';
+    this.stageMin.title = this.minimized ? 'Perbesar panel layar' : 'Perkecil panel layar';
+    this.stagePin.classList.toggle('hidden', this.minimized);
+    if (this.fixedPos) { this.applyFixed(); return; }
     if (this.floatPos && this.applyFloat) {
       if (fromToggle) {
         // Perkecil/Perbesar saat melayang: ubah ukuran, posisi tetap.
@@ -176,15 +240,15 @@ export class MediaUi {
         this.recTimer = h('span', {});
         this.rec.append(h('div', { class: 'rec-badge mine' },
           h('span', { class: 'dot' }), this.recTimer,
-          h('button', { class: 'btn small', onclick: () => { this.cb.onStopRecord(); this.cb.focusScene(); } }, 'Berhenti & simpan')));
+          h('button', { class: 'btn small', title: 'Berhenti merekam & simpan file', onclick: () => { this.cb.onStopRecord(); this.cb.focusScene(); } }, '⏹ Simpan')));
       }
       for (const p of peers.filter((pp) => pp.recording)) {
-        this.rec.append(h('div', { class: 'rec-badge' }, h('span', { class: 'dot' }), `REC · ${p.name} sedang merekam space ini`));
+        this.rec.append(h('div', { class: 'rec-badge', title: `${p.name} sedang merekam space ini` }, h('span', { class: 'dot' }), `REC · ${p.name}`));
       }
     }
     if (this.recTimer) {
       const s = me.recordingSecs;
-      this.recTimer.textContent = `REC ${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')} · kamu merekam space ini`;
+      this.recTimer.textContent = `REC ${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
     }
 
     // --- strip peserta ---
@@ -223,6 +287,7 @@ export class MediaUi {
     if (me.screen) sharers.push({ id: me.id, name: 'Kamu', track: me.screen.getVideoTracks()[0] || null, mine: true });
     for (const p of peers) if (p.screen) sharers.push({ id: p.id, name: p.name, track: p.screenStream ? p.screenStream.getVideoTracks()[0] || null : null });
     if (!sharers.length) {
+      if (this.fixedPos) this.unlockFixed();
       this.stageEl.classList.add('hidden');
       setVideo(this.stageVideo, null);
       this.stageId = null;
@@ -239,7 +304,7 @@ export class MediaUi {
     const cur = sharers.find((s) => s.id === this.stageId);
     this.stageEl.classList.remove('hidden');
     this.applyStage();
-    this.stageTitle.textContent = cur.mine ? '🖥 Kamu sedang berbagi layar ke space ini' : `🖥 ${cur.name} berbagi layar`;
+    this.stageTitle.textContent = cur.mine ? '🖥 Kamu berbagi layar' : `🖥 ${cur.name} berbagi layar`;
     this.stageStop.classList.toggle('hidden', !me.screen);
     const tabKey = sharers.length > 1 ? JSON.stringify([this.stageId, sharers.map((s) => [s.id, s.name])]) : '';
     if (tabKey !== this.tabKey) {

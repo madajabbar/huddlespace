@@ -201,7 +201,7 @@ ok(game.mediaUi.stageTitle.textContent.includes(bName), 'judul panggung menyebut
 await game.toggleShare();
 ok(displayCalls === 0 && toastText().includes('satu presenter per space'), 'klien tidak bisa ikut berbagi (satu presenter per space)');
 B.send({ t: 'record', on: true });
-ok(await waitFor(() => game.mediaUi.rec.textContent.includes('sedang merekam')), 'bot merekam → badge REC tampil di klien');
+ok(await waitFor(() => game.mediaUi.rec.textContent.includes('REC')), 'bot merekam → badge REC tampil di klien');
 ok(await waitFor(() => game.players.get(B.id).av.flags.rec === true && game.app.textContent.includes('🔴')), 'REC terlihat di nameplate & daftar orang');
 game.toolbar.recBtn.click();
 ok(await waitFor(() => B.has('media', (m) => m.id === GID && m.recording)), 'klik Record → bot melihat klien merekam');

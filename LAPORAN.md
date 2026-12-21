@@ -1392,3 +1392,52 @@ suara, `4ec28d2` setting perangkat.
   lain menekan G → tidak ada popup. Klik avatar orang → Colek → penerima
   dapat popup + dua nada dan avatarnya menyamperin pengirim; gerakkan
   WASD/klik lantai di tengah jalan untuk membatalkan.
+
+## 21 Des 2026 — panel share fixed + wording pendek, kualitas record naik
+
+- **Mode fixed panel share besar**: tombol **📌 Kunci** di bilah panel
+  layar yang diperbesar mengunci posisi panel sebagai `position: fixed`
+  di koordinat jendela — tidak bergeser saat panel kanan dibuka/ditutup
+  atau jendela/panel lain berubah, dan selama terkunci panel tidak bisa
+  diseret/diubah ukurannya. Cara melepas jelas: tombol yang sama berubah
+  menjadi **🔓 Lepas** (juga lepas otomatis bila panel diperkecil atau
+  share berakhir). Ukuran saat dikunci proporsional mengikuti aspek
+  sumber layar dan dijepit muat di jendela, jadi tidak kepotong; video
+  tetap `object-fit: contain`.
+- **Wording panel share dipangkas** jadi label pendek Bahasa Indonesia:
+  judul "🖥 Nama berbagi layar" / "🖥 Kamu berbagi layar", tombol
+  "⏹ Berhenti", "📌 Kunci"/"🔓 Lepas", "🗔 PiP", "Perkecil/Perbesar",
+  badge "REC · Nama", timer "REC 00:00", tombol "⏹ Simpan", tombol
+  "🔈 Suara", status "Menyambungkan…". Keterangan panjang pindah ke
+  tooltip (`title`) tombol/elemen terkait.
+- **Kualitas record naik**: kanvas MediaRecorder 16:9 mengikuti tinggi
+  sumber tertinggi yang sedang tampil (layar yang dibagikan diutamakan)
+  sampai target **1080p** — sumber 900p direkam 1600×900, sumber
+  1080p/1440p direkam 1920×1080, tidak lagi turun ke 720p bila sumber
+  lebih tinggi; sumber kecil (≤720p) tetap 1280×720, dan bila belum ada
+  sumber saat mulai, kanvas 1080p supaya share yang mulai di tengah
+  rekaman tidak turun kualitas. Frame rate **30 fps** (dari 25), bitrate
+  video **±8 Mbps** (dari 2,5 Mbps) + audio 128 kbps, codec **VP9 bila
+  didukung, fallback VP8** lalu WebM bawaan. **Jujur: file membesar**
+  kira-kira 3× dari sebelumnya, perkiraan ±60 MB per menit pada 8 Mbps
+  (tergantung isi layar dan codec), dan rekaman tetap ditahan di memori
+  browser sampai dihentikan. Constraint kamera getUserMedia tidak
+  disentuh (tetap ideal 640×360, frameRate ideal 20 maks 30).
+- Verifikasi: `npm run build` lolos; smoke server lokal data sementara
+  (port 8799) HTTP 200 dan `ui-check` lolos penuh, termasuk tes baru
+  kunci/lepas fixed, wording REC pendek, ukuran kanvas record
+  (900p→900, 1080p/1440p→1080, sumber kecil→720, tanpa sumber→1080) dan
+  sumber 1080p menghasilkan kanvas 1920×1080 (fake-dom disesuaikan:
+  hitung drawImage untuk kanvas selebar ≥1280). `cargo test` 135 unit +
+  16 integrasi, `cargo clippy --all-targets -- -D warnings`, dan
+  `cargo fmt --check` tetap lolos. Tidak ada data produksi dihapus.
+- **Belum terverifikasi di browser sungguhan**: panel fixed saat panel
+  kanan dibuka/ditutup dan jendela di-resize, proporsi panel untuk
+  sumber layar ultrawide/portrait, serta hasil record sungguhan
+  (resolusi/fps/bitrate/codec VP9 di file WebM dan ukuran file nyata).
+- Cara mencoba: minta orang di space yang sama berbagi layar (atau
+  berbagi sendiri lalu Perbesar), klik **📌 Kunci**, lalu buka/tutup
+  panel kanan dan ubah ukuran jendela — panel tidak bergeser; klik
+  **🔓 Lepas** untuk bisa menyeret lagi. Untuk record: bagikan layar
+  1080p, tekan Record ±1 menit, berhenti & simpan, lalu cek properti
+  file WebM (1920×1080, ±30 fps, ukuran ±60 MB).

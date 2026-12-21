@@ -24,7 +24,7 @@ globalThis.fetch = (url, opts = {}) => realFetch(url.startsWith('/') ? BASE + ur
 const { Hud } = await import('../src/ui/hud.js');
 const { Toolbar, GESTURES } = await import('../src/ui/toolbar.js');
 const { MediaUi } = await import('../src/ui/mediaUi.js');
-const { SpaceRecorder, canRecord } = await import('../src/recorder.js');
+const { SpaceRecorder, canRecord, recordCanvasSize } = await import('../src/recorder.js');
 const { Panel } = await import('../src/ui/panel.js');
 const { Minimap } = await import('../src/ui/minimap.js');
 const { openAdmin } = await import('../src/ui/admin.js');
@@ -116,32 +116,41 @@ ok(tiles.some((x) => x.textContent.includes('🔇 Moona')) && tiles.some((x) => 
 ok(!mui.stageEl.classList.contains('hidden') && mui.stageTitle.textContent.includes('Moona') && mui.stageVideo.srcObject.getVideoTracks()[0] === scrB.getVideoTracks()[0], 'panggung besar menampilkan layar Moona');
 ok(mui.stageStop.classList.contains('hidden'), 'tombol "Berhenti berbagi" hanya untuk presenter');
 const badges = mui.rec.querySelectorAll('.rec-badge');
-ok(badges.length === 2 && badges[1].textContent.includes('Moona sedang merekam'), 'badge REC: kamu + Moona');
-const stopBtn = byText(mui.rec, 'Berhenti & simpan');
+ok(badges.length === 2 && badges[1].textContent.includes('REC · Moona'), 'badge REC pendek: kamu + Moona');
+const stopBtn = byText(mui.rec, '⏹ Simpan');
 mui.render(state({ me: { recordingSecs: 6 } }));
-ok(byText(mui.rec, 'Berhenti & simpan') === stopBtn && mui.rec.textContent.includes('REC 00:06'), 'timer REC berjalan tanpa membangun ulang tombol');
+ok(byText(mui.rec, '⏹ Simpan') === stopBtn && mui.rec.textContent.includes('REC 00:06'), 'timer REC berjalan tanpa membangun ulang tombol');
 stopBtn.click();
-ok(mcalls.includes('stopRecord'), 'tombol "Berhenti & simpan" memanggil onStopRecord');
+ok(mcalls.includes('stopRecord'), 'tombol "⏹ Simpan" memanggil onStopRecord');
 ok(!mui.audioBtn.classList.contains('hidden'), 'tombol "aktifkan suara" muncul bila autoplay diblokir');
 mui.render(state({ me: { screen: new FakeStream([new FakeTrack('video')]) } }));
 ok(mui.stageTabs.querySelectorAll('button').length === 2, 'dua presenter berdekatan (area terbuka) → tab pilihan layar');
 mui.stageMin.click();
 ok(mui.stageEl.classList.contains('mini'), 'panggung bisa diperkecil');
+mui.stageMin.click();
+ok(!mui.stageEl.classList.contains('mini'), 'panggung bisa diperbesar lagi');
+mui.stagePin.click();
+ok(mui.fixedPos && mui.stageEl.classList.contains('fixed-locked') && mui.stageEl.style.position === 'fixed' && mui.stagePin.textContent.includes('Lepas'), 'panel besar bisa dikunci fixed, tombol berubah jadi Lepas');
+mui.stagePin.click();
+ok(!mui.fixedPos && !mui.stageEl.classList.contains('fixed-locked') && mui.stagePin.textContent.includes('Kunci'), 'kunci fixed bisa dilepas lewat tombol yang sama');
 const scene = mui.recordingScene('Ruang Meeting Besar');
 ok(scene.screen && scene.cams.length === 3, 'recordingScene: layar + 3 kartu peserta');
 mui.render(state({ peers: [], me: { camTrack: null, recordingSecs: null }, audioBlocked: false }));
 ok(mui.stageEl.classList.contains('hidden') && mui.strip.classList.contains('hidden') && !mui.rec.children.length, 'tanpa peer & media: strip, panggung, REC tersembunyi');
 
 ok(canRecord(), 'canRecord() dengan MediaRecorder + captureStream + AudioContext');
+ok(recordCanvasSize(1920, 1080).h === 1080 && recordCanvasSize(2560, 1440).h === 1080 && recordCanvasSize(1600, 900).h === 900 && recordCanvasSize(640, 360).h === 720 && recordCanvasSize(0, 0).h === 1080, 'kanvas record mengikuti sumber sampai 1080p, tidak turun 720p bila sumber lebih tinggi');
 let liveAudio = [new FakeTrack('audio'), new FakeTrack('audio')];
 const sr = new SpaceRecorder({ scene: () => mui.recordingScene('Ruang Meeting Besar'), audioTracks: () => liveAudio });
 mui.render(state());
+mui.stageVideo.videoWidth = 1920; mui.stageVideo.videoHeight = 1080;
 sr.start();
+ok(sr.canvas.width === 1920 && sr.canvas.height === 1080, `sumber 1080p → kanvas record 1920×1080 (${sr.canvas.width}×${sr.canvas.height})`);
 await sleep(250);
 liveAudio = [liveAudio[0], new FakeTrack('audio')]; // satu orang keluar, satu masuk
 sr.syncAudio();
 ok(counters.sources === 3 && counters.disconnected === 1, `perekam mencampur audio & menyesuaikan saat peserta berganti (sumber ${counters.sources}, lepas ${counters.disconnected})`);
-ok(counters.drawImages > 0, `perekam menggambar video ke kanvas 1280×720 (${counters.drawImages} drawImage)`);
+ok(counters.drawImages > 0, `perekam menggambar video ke kanvas (${counters.drawImages} drawImage)`);
 const blob = await sr.stop();
 ok(blob.size > 0 && blob.type === 'video/webm', `stop() → Blob ${blob.type} ${blob.size} byte`);
 

@@ -125,7 +125,7 @@ export class Element extends Node {
   querySelector(sel) { return this.querySelectorAll(sel)[0] || null; }
   closest(sel) { for (let n = this; n instanceof Element; n = n.parentNode) if (n.matches(sel)) return n; return null; }
   getBoundingClientRect() { return { left: 0, top: 0, width: 800, height: 600, right: 800, bottom: 600 }; }
-  getContext() { return this.tagName === 'CANVAS' && this.width === 1280 ? ctxCounting : ctx2d; }
+  getContext() { return this.tagName === 'CANVAS' && this.width >= 1280 ? ctxCounting : ctx2d; }
   toBlob(cb, type) {
     // JPEG tiruan yang lolos cek magic bytes server (FF D8 FF … FF D9).
     const body = type === 'image/jpeg' ? [0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, ...new Array(880).fill(0x55), 0xff, 0xd9] : new Array(900).fill(0);
