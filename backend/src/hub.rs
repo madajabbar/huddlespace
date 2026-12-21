@@ -558,7 +558,7 @@ impl Hub {
                 if !self.gesture_ok(id, now) {
                     return vec![];
                 }
-                self.broadcast(ServerMsg::Wave { id }, None)
+                self.wave_outbox(id, false, None)
             }
             ClientMsg::Poke { to } => self.handle_poke(id, to, now),
             ClientMsg::Dance { on } => {
@@ -646,6 +646,20 @@ impl Hub {
         }
     }
 
+    /// Lambaian hanya untuk pengirim + orang yang terhubung dengannya
+    /// (space yang sama, model space tidak dilanggar). `extra` dipakai
+    /// colek supaya tujuannya ikut melihat animasi pengirim.
+    fn wave_outbox(&self, id: PlayerId, poke: bool, extra: Option<PlayerId>) -> Outbox {
+        let mut to: BTreeSet<PlayerId> = self.peers(id);
+        to.insert(id);
+        if let Some(x) = extra {
+            to.insert(x);
+        }
+        to.into_iter()
+            .map(|to| (to, ServerMsg::Wave { id, poke }))
+            .collect()
+    }
+
     /// Colek: validasi pengirim & tujuan online, bukan diri sendiri, cooldown
     /// per pasangan. Tujuan dapat toast + penanda, pengirim animasi wave
     /// (disiarkan seperti wave biasa) dan penanda di atas tujuan.
@@ -669,7 +683,10 @@ impl Hub {
         }
         self.poke_last.insert((id, to), now);
         let name = self.players[&id].info.name.clone();
-        let mut out = self.broadcast(ServerMsg::Wave { id }, None);
+        // Animasi lambaian pengirim: pengirim + space yang sama + tujuan
+        // colek (tujuan boleh di space lain, tapi popup/bunyi wave tidak
+        // dobel karena poke=true).
+        let mut out = self.wave_outbox(id, true, Some(to));
         let poke = ServerMsg::Poke { from: id, to, name };
         out.push((to, poke.clone()));
         out.push((id, poke));
@@ -1312,8 +1329,10 @@ mod tests {
             out.iter()
                 .any(|(to, m)| *to == 2 && matches!(m, ServerMsg::Dance { id: 1, on: false }))
         );
+        // Wave hanya ke space yang sama: P1 sudah di lorong, P2 masih di
+        // spawn (beda space), jadi hanya pengirim yang menerimanya.
         let out = s.send(1, ClientMsg::Wave);
-        assert_eq!(by_recipient(&out).len(), 2);
+        assert_eq!(by_recipient(&out).len(), 1);
         // Spam wave dalam 250 ms diabaikan.
         assert!(
             s.h.handle(1, ClientMsg::Wave, s.t + Duration::from_millis(50))
@@ -1620,8 +1639,8 @@ mod tests {
         );
         assert!(
             out.iter()
-                .any(|(_, m)| matches!(m, ServerMsg::Wave { id: 1 })),
-            "wave pengirim disiarkan"
+                .any(|(_, m)| matches!(m, ServerMsg::Wave { id: 1, poke: true })),
+            "wave pengirim disiarkan sebagai bagian colek"
         );
         // Cooldown pasangan yang sama, tapi pasangan lain boleh.
         assert!(has_error(&s.send(1, ClientMsg::Poke { to: 2 }), 1));
@@ -1633,5 +1652,22 @@ mod tests {
         // Setelah cooldown lewat boleh lagi.
         s.t += POKE_COOLDOWN;
         assert!(!has_error(&s.send(1, ClientMsg::Poke { to: 2 }), 1));
+    }
+
+    #[test]
+    fn wave_only_reaches_same_space() {
+        let mut s = setup(3);
+        // P3 pergi ke meja jauh: tidak lagi satu space dengan P1/P2 di spawn.
+        s.walk(3, TO_DESK_A1);
+        assert!(!s.h.peers(1).contains(&3), "P3 beda space");
+        let out = s.send(1, ClientMsg::Wave);
+        let wave_to: BTreeSet<PlayerId> = out
+            .iter()
+            .filter(|(_, m)| matches!(m, ServerMsg::Wave { poke: false, .. }))
+            .map(|(to, _)| *to)
+            .collect();
+        assert!(wave_to.contains(&1), "pengirim melihat lambaiannya");
+        assert!(wave_to.contains(&2), "teman satu space dapat wave");
+        assert!(!wave_to.contains(&3), "beda space tidak dapat wave");
     }
 }

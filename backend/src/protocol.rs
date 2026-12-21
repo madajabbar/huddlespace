@@ -329,8 +329,13 @@ pub enum ServerMsg {
         ts: i64,
         delivered_to: usize,
     },
+    /// Lambaian: hanya dikirim ke pengirim + orang di space yang sama
+    /// (untuk colek, tujuan colek juga menerima animasinya). `poke=true`
+    /// berarti lambaian ini bagian dari colek, jadi klien tidak perlu
+    /// menampilkan popup/bunyi wave terpisah.
     Wave {
         id: PlayerId,
+        poke: bool,
     },
     /// Colekan: dikirim ke pengirim & tujuan saja (toast + penanda di tujuan).
     Poke {

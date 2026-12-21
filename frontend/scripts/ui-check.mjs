@@ -62,6 +62,10 @@ for (const [text, act] of [['Claim', 'claim'], ['Buka untuk tamu', 'open'], ['Ad
 const t = hud.toast('🚪 Moona mengetuk Ruang Meeting Besar', { type: 'knock', actions: [['Buka kunci', () => actions.push('unlock-toast')]] });
 byText(t, 'Buka kunci').click();
 ok(actions.includes('unlock-toast') && !t.parentNode, 'toast ketukan: tombol "Buka kunci" bekerja lalu toast hilang');
+for (let i = 1; i <= 5; i++) hud.notify(`👋 Orang${i} melambai padamu`, { kind: 'wave', timeout: 40 });
+ok(hud.notifies.children.length === 3 && hud.notifyQueue.length === 2, 'popup wave/colek: maks 3 tampil, sisanya antre');
+await sleep(60);
+ok(hud.notifies.children.length === 2 && hud.notifies.textContent.includes('Orang5'), 'popup antre tampil bergantian setelah yang awal hilang sendiri');
 
 console.log('\nToolbar');
 const calls = [];

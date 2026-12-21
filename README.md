@@ -77,7 +77,9 @@ Saat mengembangkan frontend: jalankan backend seperti di atas, lalu `cd frontend
 | Duduk di kursi/sofa · naik/turun sepeda & mobil kecil | E (dekat kursi/kendaraan); gerak apa pun = berdiri |
 | Menu Emote (gerakan + emoji) | Q |
 | Jempol / Tepuk tangan / Hormat / Selebrasi / Salto | 1 / 2 / 3 / X / F |
-| Lambai / Joget | G / Z |
+| Lambai / Joget | G / Z (lambaian hanya untuk orang di space yang sama; mereka dapat popup + bunyi "ting" lembut) |
+| Kembali ke meja sendiri | Ctrl+D (jalan otomatis ke meja claim-mu lalu langsung duduk di kursinya; bila kursi dipakai orang lain, berhenti di dekat meja) |
+| Colek | Klik avatar/nama orang → Colek (penerima dapat popup + bunyi dua nada, lalu avatarnya jalan menyamperin pengirim; gerakan manual membatalkan, dan samperin dilewati bila penerima di ruangan terkunci bersama orang lain atau sedang presentasi di podium) |
 | Mic / Kamera | M / V (Share & Record lewat toolbar) |
 | Kunci / buka ruangan (dari dalam) | L |
 | Claim meja / Ketuk meja tertutup atau ruangan terkunci | C / K |

@@ -1,4 +1,5 @@
-// HUD: badge space, kartu aksi kontekstual (claim/ketuk), toast, overlay.
+// HUD: badge space, kartu aksi kontekstual (claim/ketuk), toast, popup
+// notifikasi pojok kiri bawah (wave/colek), overlay.
 import { h, KIND_LABEL } from '../util.js';
 import { onSpaceName } from '../brand.js';
 
@@ -17,7 +18,9 @@ export class Hud {
     this.action = h('div', { class: 'action-card glass hidden' });
     this.el = h('div', { class: 'hud hud-tl' }, badge, this.action);
     this.toasts = h('div', { class: 'toasts' });
-    stage.append(this.el, this.toasts);
+    this.notifies = h('div', { class: 'notify-popups', 'aria-live': 'polite' });
+    this.notifyQueue = [];
+    stage.append(this.el, this.toasts, this.notifies);
     this.stage = stage;
     this.actionKey = '';
   }
@@ -143,6 +146,26 @@ export class Hud {
     if (timeout) setTimeout(() => t.remove(), timeout);
     while (this.toasts.children.length > 4) this.toasts.firstChild.remove();
     return t;
+  }
+
+  /**
+   * Popup notifikasi pojok kiri bawah (wave/colek): tampil sebentar lalu
+   * hilang sendiri. Maksimal 3 tampil sekaligus; sisanya antre (maksimal
+   * 6 antrean, yang lebih lama dibuang supaya tidak menumpuk).
+   */
+  notify(text, { kind = '', timeout = 4500 } = {}) {
+    if (this.notifies.children.length >= 3) {
+      if (this.notifyQueue.length >= 6) this.notifyQueue.shift();
+      this.notifyQueue.push([text, { kind, timeout }]);
+      return;
+    }
+    const t = h('div', { class: `notify-popup glass ${kind}` }, h('span', {}, text));
+    this.notifies.append(t);
+    setTimeout(() => {
+      t.remove();
+      const next = this.notifyQueue.shift();
+      if (next) this.notify(next[0], next[1]);
+    }, timeout);
   }
 
   overlay(title, text, buttons) {

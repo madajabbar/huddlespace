@@ -1338,3 +1338,57 @@ suara, `4ec28d2` setting perangkat.
   `announceSpot` (camelCase) ke klien — sebelumnya terkirim
   `announce_spot` sehingga penanda/kartu aksi podium tidak akan muncul
   di browser walau validasi server benar. Ada tes serialisasinya.
+
+## 21 Des 2026 — Ctrl+D ke meja sendiri, popup + bunyi wave/colek, samperin colek
+
+- **Ctrl+D** (bookmark browser dicegah): avatar jalan otomatis memakai
+  pathfinding klik-jalan yang ada ke meja claim sendiri lalu **langsung
+  duduk di kursinya** begitu sampai (mekanisme duduk E yang sama, server
+  tetap memvalidasi jarak/space/kursi kosong). Belum claim meja → toast
+  Bahasa Indonesia yang menjelaskan cara claim (C). Kursi meja sedang
+  dipakai orang lain → berhenti di dekat meja di dalam personal space +
+  toast menyebut siapa yang memakai, tidak memaksa duduk; bila kursi
+  keburu kosong saat sampai, tetap jadi duduk. Sedang berkendara → toast
+  turun dulu. Pintasan didokumentasikan di hint bantuan kiri bawah dan
+  tabel Kontrol README.
+- **Popup pojok kiri bawah** untuk penerima wave dan colek: menampilkan
+  siapa yang melambai/mencolek, hilang sendiri ±4,5 detik, maksimal 3
+  tampil sekaligus dan sisanya antre (antrean dibatasi 6).
+- **Wave (G) kini hanya ke space yang sama** di server (pengirim + peer
+  terhubung), tidak lagi disiarkan ke seluruh kantor — model space tidak
+  dilanggar. Penerima dapat popup + bunyi "ting" lembut satu nada.
+- **Colek**: penerima dapat popup + bunyi dua nada yang lebih menonjol,
+  lalu avatarnya **jalan otomatis menyamperin pengirim** (pathfinding
+  yang ada, berhenti ±0,9 m dari pengirim, jalur dihitung ulang bila
+  pengirim berpindah jauh). Gerakan manual WASD/panah/joystick/klik
+  lantai membatalkan samperin. Tidak menembus dinding/ruangan terkunci/
+  meja tertutup: bila tidak terjangkau, berhenti di titik terdekat yang
+  aman + toast. Anti-ganggu: cooldown colek per pasangan yang ada tetap
+  berlaku; samperin dilewati + toast bila penerima di ruangan terkunci
+  bersama orang lain atau sedang presentasi di podium (juga bila sedang
+  berkendara). Wave animasi pengirim colek ditandai `poke=true` di
+  protokol supaya popup/bunyi tidak dobel.
+- **Bunyi** murni WebAudio oscillator tanpa file eksternal, volume
+  sopan; AudioContext dibuat/dilanjutkan setelah interaksi pertama
+  (klik/tombol), dan bunyi ketuk pintu memakai jalur yang sama.
+- Verifikasi: `cargo test` 135 unit + 16 integrasi HTTP lolos (tes baru
+  `wave_only_reaches_same_space`; tes wave lama disesuaikan karena wave
+  tidak lagi ke semua orang), `cargo clippy --all-targets -- -D warnings`
+  bersih, `cargo fmt --check` bersih, `npm run build` lolos, smoke
+  server lokal data sementara (port 8799, bukan data produksi): HTTP 200
+  dan `ui-check` lolos penuh termasuk tes antre popup baru (jalan pertama
+  di DB segar gagal 1 cek admin karena akun uji pertama menjadi admin;
+  jalan kedua dengan akun non-admin lolos semua). Constraint kamera
+  getUserMedia tidak disentuh; tidak ada data produksi dihapus.
+- **Belum terverifikasi di browser sungguhan dengan dua orang**: bunyi
+  wave/colek terdengar atau tidak (kebijakan autoplay + volume),
+  samperin colek ujung-ke-ujung (termasuk pengirim berpindah, ruangan
+  terkunci, podium), dan Ctrl+D duduk di kursi meja sendiri dari posisi
+  jauh/terhalang. Itu perlu dicoba Mada + satu orang lain setelah deploy.
+- Cara mencoba: claim meja (C di personal space kosong), jalan menjauh,
+  tekan Ctrl+D → avatar pulang dan duduk; minta orang lain duduk di
+  kursimu lalu Ctrl+D lagi → berhenti di dekat meja + toast. Orang di
+  space yang sama menekan G → popup kiri bawah + ting; orang di space
+  lain menekan G → tidak ada popup. Klik avatar orang → Colek → penerima
+  dapat popup + dua nada dan avatarnya menyamperin pengirim; gerakkan
+  WASD/klik lantai di tengah jalan untuk membatalkan.

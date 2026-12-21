@@ -190,6 +190,11 @@ kbd {
 .toast.error { border-color: rgba(239,100,97,.6); }
 .toast.knock { border-color: var(--neon-pink); box-shadow: 0 0 22px rgba(255,126,182,.35); }
 @keyframes toast-in { from { opacity: 0; transform: translateY(-8px); } }
+/* Popup wave/colek: pojok kiri bawah, di atas joystick/tombol gerak. */
+.notify-popups { position: absolute; left: 14px; bottom: 150px; display: flex; flex-direction: column; gap: 8px; z-index: 31; pointer-events: none; max-width: min(340px, 86vw); }
+.notify-popup { padding: 10px 14px; font-size: 14px; font-weight: 600; animation: toast-in .2s ease; }
+.notify-popup.wave { border-color: rgba(126,240,255,.55); }
+.notify-popup.poke { border-color: var(--neon-pink); box-shadow: 0 0 18px rgba(255,126,182,.3); }
 
 .overlay { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(15,10,8,.6); z-index: 40; padding: 16px; }
 .overlay .card { padding: 22px; max-width: 420px; text-align: center; }

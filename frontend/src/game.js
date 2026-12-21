@@ -92,6 +92,7 @@ export class Game {
     this.pos = { x: 0, z: 0 };
     this.ry = 0;
     this.path = null;
+    this.pathGoal = null; // tujuan klik-jalan khusus (Ctrl+D / samperin colek)
     this.status = 'available';
     this.dancing = false;
     this.seat = null;
@@ -206,7 +207,7 @@ export class Game {
       k('', null, 'empty'), k('W ↑', 'up'), k('', null, 'empty'),
       k('A ←', 'left'), k('S ↓', 'down'), k('D →', 'right'),
       h('div', { class: 'k shift', 'data-shift': '' }, 'SHIFT · lari'));
-    this.stage.append(h('div', { class: 'hud hud-bl' }, this.joyEl, h('div', {}, this.keysEl, h('div', { class: 'hint' }, 'Drag = putar · Scroll = zoom · Klik lantai = jalan · E = duduk/naik'))));
+    this.stage.append(h('div', { class: 'hud hud-bl' }, this.joyEl, h('div', {}, this.keysEl, h('div', { class: 'hint' }, 'Drag = putar · Scroll = zoom · Klik lantai = jalan · E = duduk/naik · G = lambai · Ctrl+D = ke meja sendiri + duduk'))));
 
     // Arena boxing: klik kiri = pukul, tahan klik kanan = tangkis (J/K di keyboard).
     this.stage.addEventListener('pointerdown', (e) => this.onStagePointer(e, true));
@@ -217,6 +218,11 @@ export class Game {
     this.stage.addEventListener('pointerdown', (e) => {
       if (e.button === 0 && this.toa && this.toaBlocked) this.resumeToaAudio();
     });
+    // Interaksi pertama membuka AudioContext bunyi wave/colek/ketuk
+    // (browser melarang suara sebelum ada interaksi pengguna).
+    const unlockAudio = () => this.unlockAudio();
+    window.addEventListener('pointerdown', unlockAudio);
+    window.addEventListener('keydown', unlockAudio);
 
     this.controls = new Controls({
       canvas: this.canvas,
@@ -597,14 +603,24 @@ export class Game {
       case 'wave': {
         const p = this.players.get(m.id);
         if (p) p.av.wave(this.now());
+        // Penerima wave (server: hanya space yang sama) dapat popup pojok
+        // kiri bawah + bunyi "ting" lembut. Wave bagian dari colek tidak
+        // dobel: popup/bunyinya lewat pesan poke di bawah.
+        if (p && m.id !== this.me.id && !m.poke) {
+          this.hud.notify(`👋 ${p.name} melambai padamu`, { kind: 'wave' });
+          this.panel.addSystem(`${p.name} melambai`);
+          this.playWaveSound();
+        }
         break;
       }
       case 'poke': {
         const target = this.players.get(m.to);
         if (target) target.av.pokeMark(this.now());
         if (m.to === this.me.id) {
-          this.hud.toast(`👉 ${m.name} mencolekmu!`, { timeout: 5000 });
+          this.hud.notify(`👉 ${m.name} mencolekmu — menyamperin dia…`, { kind: 'poke', timeout: 5500 });
           this.panel.addSystem(`${m.name} mencolekmu`);
+          this.playPokeSound();
+          this.goToPoker(m.from, m.name);
         }
         break;
       }
@@ -846,6 +862,7 @@ export class Game {
 
   onShortcut(code, ev) {
     switch (code) {
+      case 'Ctrl+KeyD': this.goHomeDesk(); return true;
       case 'KeyG': this.net.send({ t: 'wave' }); return true;
       case 'KeyZ': this.toggleDance(); return true;
       case 'KeyC': this.doAction('claim'); return true;
@@ -1648,22 +1665,48 @@ export class Game {
     }
   }
 
-  playKnock() {
+  /** AudioContext bunyi notifikasi; dibuat/dilanjutkan setelah interaksi. */
+  unlockAudio() {
     try {
-      const ac = this.audio || (this.audio = new AudioContext());
-      for (const t of [0, 0.18]) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return null;
+      const ac = this.audio || (this.audio = new AC());
+      if (ac.state === 'suspended') ac.resume().catch(() => {});
+      return ac;
+    } catch { return null; }
+  }
+
+  /** Bunyi oscillator murni (tanpa file eksternal): [freq, jeda, durasi, volume, tipe?]. */
+  playNotes(notes) {
+    const ac = this.unlockAudio();
+    if (!ac) return;
+    const start = () => {
+      const t0 = ac.currentTime + 0.01;
+      for (const [freq, delay, dur, vol, type] of notes) {
         const o = ac.createOscillator();
         const g = ac.createGain();
-        o.type = 'triangle';
-        o.frequency.value = 180;
-        g.gain.setValueAtTime(0.0001, ac.currentTime + t);
-        g.gain.exponentialRampToValueAtTime(0.5, ac.currentTime + t + 0.01);
-        g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + t + 0.12);
+        o.type = type || 'sine';
+        o.frequency.value = freq;
+        g.gain.setValueAtTime(0.0001, t0 + delay);
+        g.gain.exponentialRampToValueAtTime(vol, t0 + delay + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + delay + dur);
         o.connect(g).connect(ac.destination);
-        o.start(ac.currentTime + t);
-        o.stop(ac.currentTime + t + 0.15);
+        o.start(t0 + delay);
+        o.stop(t0 + delay + dur + 0.05);
       }
-    } catch { /* audio tidak tersedia */ }
+    };
+    if (ac.state === 'suspended') ac.resume().then(start).catch(() => {});
+    else start();
+  }
+
+  /** Wave: "ting" lembut satu nada. */
+  playWaveSound() { this.playNotes([[1046.5, 0, 0.35, 0.07]]); }
+
+  /** Colek: dua nada, lebih menonjol tapi tetap sopan. */
+  playPokeSound() { this.playNotes([[783.99, 0, 0.16, 0.13], [1046.5, 0.15, 0.3, 0.15]]); }
+
+  playKnock() {
+    this.playNotes([[180, 0, 0.13, 0.4, 'triangle'], [180, 0.18, 0.13, 0.4, 'triangle']]);
   }
 
   async openAvatar() {
@@ -1777,19 +1820,120 @@ export class Game {
       let node = hits[0].object;
       while (node && !roots.includes(node)) node = node.parent;
       const owner = [...this.players.values()].find((p) => p.av.root === node);
-      if (owner) { this.openProfile(owner.id); return; }
+      if (owner) { this.cancelPath(); this.openProfile(owner.id); return; }
     }
     const hit = new THREE.Vector3();
     if (!ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), hit)) return;
     this.walkTo(hit.x, hit.z);
   }
 
-  walkTo(x, z) {
+  /** Ctrl+D: jalan otomatis ke meja claim sendiri lalu langsung duduk. */
+  goHomeDesk() {
     if (!this.world) return;
+    const claim = this.claims.find((c) => c.owner === this.me.id);
+    if (!claim) {
+      this.hud.toast('Kamu belum claim meja. Berdirilah di personal space meja kosong lalu tekan C untuk claim, baru Ctrl+D bisa membawamu pulang.');
+      return;
+    }
+    const zone = this.zoneById(claim.desk);
+    if (!zone) { this.hud.toast('Meja claim-mu tidak ditemukan di denah saat ini.'); return; }
+    if (this.vehicle) { this.hud.toast('Turun dari kendaraan dulu (E), baru Ctrl+D ke mejamu.'); return; }
+    const seat = (this.world.seats || []).find((s) => s.zone === claim.desk) || null;
+    if (seat && this.seat === seat.id) { this.hud.toast(`Kamu sudah duduk di kursimu di ${zone.name}.`); return; }
+    const occupant = seat
+      ? [...this.players.values()].find((p) => p.seat === seat.id && p.id !== this.me.id)
+      : null;
+    // Kursi bebas: tuju kursinya. Kursi dipakai orang: berhenti di dekat
+    // meja (di dalam personal space, di samping kursi), jangan memaksa.
+    const tx = seat ? (occupant ? Math.min(zone.rect.x + zone.rect.w - 0.45, seat.x + 1.0) : seat.x) : zone.rect.x + zone.rect.w / 2;
+    const tz = seat ? seat.z : zone.rect.z + zone.rect.d / 2;
+    this.hud.toast(`Menuju mejamu di ${zone.name}…`);
+    this.walkTo(tx, tz, {
+      timeoutSecs: 90,
+      onArrive: () => this.arriveHomeDesk(claim.desk),
+      onFail: () => this.hud.toast(`Tidak bisa mencapai ${zone.name} dari sini — jalannya terhalang. Kamu berhenti di tempat aman.`),
+    });
+  }
+
+  /** Sampai di meja sendiri: duduk bila kursinya bebas (server memvalidasi). */
+  arriveHomeDesk(deskId) {
+    const claim = this.claims.find((c) => c.owner === this.me.id);
+    const zone = this.zoneById(deskId);
+    if (!claim || claim.desk !== deskId || !zone) {
+      this.hud.toast('Claim mejamu berubah di tengah jalan, jadi tidak jadi duduk.');
+      return;
+    }
+    const seat = (this.world.seats || []).find((s) => s.zone === deskId) || null;
+    if (!seat) { this.hud.toast(`Sudah sampai di ${zone.name}, tapi kursinya tidak ditemukan di denah ini.`); return; }
+    const occupant = [...this.players.values()].find((p) => p.seat === seat.id && p.id !== this.me.id);
+    if (occupant) {
+      this.hud.toast(`Kursi mejamu di ${zone.name} sedang dipakai ${occupant.name}. Kamu berhenti di dekat meja — tunggu kursinya kosong, lalu tekan E untuk duduk.`, { timeout: 6000 });
+      return;
+    }
+    const myZone = this.zoneAt(this.pos.x, this.pos.z);
+    if (!myZone || myZone.id !== deskId || Math.hypot(seat.x - this.pos.x, seat.z - this.pos.z) > SIT_RANGE) {
+      this.hud.toast(`Berhenti di dekat ${zone.name}, tapi kursinya belum terjangkau dari sini. Mendekatlah lalu tekan E untuk duduk.`);
+      return;
+    }
+    // Mekanisme duduk yang sama dengan E; server menolak bila kursi
+    // keburu diambil orang / posisi tidak sah, pesannya tampil sebagai toast.
+    this.net.send({ t: 'sit', seat: seat.id });
+  }
+
+  /** Colek: avatar penerima jalan otomatis menyamperin pengirim. */
+  goToPoker(fromId, name) {
+    const sender = this.players.get(fromId);
+    if (!sender || !this.world) {
+      this.hud.toast(`${name} sudah tidak online, jadi tidak jadi menyamperin.`);
+      return;
+    }
+    if (this.vehicle) {
+      this.hud.toast(`Samperin ${name} dilewati: kamu sedang berkendara. Turun dulu (E) kalau mau menyamperin.`);
+      return;
+    }
+    // Anti-ganggu: rapat di ruangan terkunci bersama orang lain.
+    const myZone = this.zoneAt(this.pos.x, this.pos.z);
+    if (myZone && myZone.kind === 'room' && this.locks.some((l) => l.room === myZone.id)) {
+      const others = [...this.players.values()].filter((p) => p.id !== this.me.id && inRect(myZone.rect, p.x, p.z));
+      if (others.length) {
+        this.hud.toast(`Samperin ${name} dilewati: kamu di ${myZone.name} yang terkunci bersama orang lain.`, { timeout: 6000 });
+        return;
+      }
+    }
+    // Anti-ganggu: sedang presentasi di podium.
+    if (inAnnounceRect(this.world.announceSpot, this.pos.x, this.pos.z) || (this.toa && this.toa.id === this.me.id)) {
+      this.hud.toast(`Samperin ${name} dilewati: kamu sedang presentasi di podium.`, { timeout: 6000 });
+      return;
+    }
+    if (Math.hypot(sender.x - this.pos.x, sender.z - this.pos.z) <= 1.1) {
+      this.hud.toast(`${name} sudah di dekatmu.`);
+      return;
+    }
+    const fail = () => this.hud.toast(
+      `Tidak bisa menyamperin ${name}: jalannya terhalang, atau dia di ruangan terkunci/meja tertutup. Kamu berhenti di titik terdekat yang aman.`,
+      { timeout: 6000 });
+    this.walkNearPlayer(sender, {
+      followId: fromId,
+      followName: name,
+      timeoutSecs: 45,
+      onArrive: (goal) => { if (!goal.exact) fail(); },
+      onFail: fail,
+    });
+  }
+
+  /** Jalan ke titik 0,9 m dari pemain lain (sisi kita), pakai pathfinding biasa. */
+  walkNearPlayer(p, opts) {
+    const dx = this.pos.x - p.x, dz = this.pos.z - p.z;
+    const len = Math.hypot(dx, dz) || 1;
+    return this.walkTo(p.x + (dx / len) * 0.9, p.z + (dz / len) * 0.9, opts);
+  }
+
+  walkTo(x, z, opts = {}) {
+    if (!this.world) return false;
     if (this.seat) {
       // Berdiri dulu, lalu jalan ke tujuan setelah server mengonfirmasi.
-      this.standThen(() => this.walkTo(x, z));
-      return;
+      this.standThen(() => this.walkTo(x, z, opts));
+      return true;
     }
     const { w, d } = this.world.bounds;
     const mp = this.moveParams();
@@ -1804,18 +1948,39 @@ export class Game {
     const res = grid.findNear(this.pos.x, this.pos.z, x, z);
     if (!res) {
       this.cancelPath();
-      this.hud.toast('Titik itu tidak bisa dicapai dari sini.');
-      return;
+      if (opts.onFail) opts.onFail();
+      else this.hud.toast('Titik itu tidak bisa dicapai dari sini.');
+      return false;
     }
     this.path = res.path;
+    this.pathGoal = {
+      x: res.x, z: res.z, exact: res.exact,
+      onArrive: opts.onArrive || null,
+      onFail: opts.onFail || null,
+      followId: opts.followId || null,
+      followName: opts.followName || '',
+      lastRepath: this.now(),
+      deadline: opts.timeoutSecs ? this.now() + opts.timeoutSecs : 0,
+    };
     this.stuckTime = 0;
     this.marker.position.set(res.x, 0.03, res.z);
     this.marker.visible = true;
+    return true;
   }
 
   cancelPath() {
     this.path = null;
-    this.marker.visible = false;
+    this.pathGoal = null;
+    if (this.marker) this.marker.visible = false;
+  }
+
+  /** Jalur selesai (sampai) atau gagal (macet/terhalang): panggil callback tujuan. */
+  finishPath(arrived) {
+    const goal = this.pathGoal;
+    this.cancelPath();
+    if (!goal) return;
+    if (arrived) { if (goal.onArrive) goal.onArrive(goal); }
+    else if (goal.onFail) goal.onFail();
   }
 
   // ---------- Loop ----------
@@ -1826,6 +1991,29 @@ export class Game {
       // Gerak apa pun saat duduk = berdiri dulu.
       if (inp.active) this.requestStand();
       return 0;
+    }
+    // Gerakan manual (WASD/panah/joystick, termasuk tombol yang sudah
+    // ditahan sebelum jalur dibuat) membatalkan jalan otomatis.
+    if (inp.active && this.path) this.cancelPath();
+    if (this.path && this.pathGoal) {
+      const goal = this.pathGoal;
+      if (goal.deadline && this.now() > goal.deadline) { this.finishPath(false); return 0; }
+      if (goal.followId) {
+        const target = this.players.get(goal.followId);
+        if (!target) {
+          this.cancelPath();
+          this.hud.toast(`${goal.followName || 'Pengirim colek'} sudah tidak online, jadi berhenti menyamperin.`);
+          return 0;
+        }
+        // Pengirim berpindah jauh dari tujuan awal: hitung ulang jalur.
+        if (Math.hypot(target.x - goal.x, target.z - goal.z) > 1.8 && this.now() - goal.lastRepath > 1) {
+          this.walkNearPlayer(target, {
+            followId: goal.followId, followName: goal.followName,
+            timeoutSecs: goal.deadline ? Math.max(1, goal.deadline - this.now()) : 0,
+            onArrive: goal.onArrive, onFail: goal.onFail,
+          });
+        }
+      }
     }
     const mp = this.moveParams();
     let dx = 0, dz = 0, speed = 0;
@@ -1845,7 +2033,7 @@ export class Game {
       const step = Math.min(dist, speed * dt);
       if (dist < 0.05) {
         this.path.shift();
-        if (!this.path.length) this.cancelPath();
+        if (!this.path.length) this.finishPath(true);
       } else {
         dx = (ddx / dist) * step;
         dz = (ddz / dist) * step;
@@ -1862,7 +2050,7 @@ export class Game {
       // Terhalang saat klik-untuk-jalan: berhenti di sisi penghalang.
       if (this.path) {
         if (moved < Math.hypot(dx, dz) * 0.2) this.stuckTime += dt; else this.stuckTime = 0;
-        if (this.stuckTime > 0.25) this.cancelPath();
+        if (this.stuckTime > 0.25) this.finishPath(false);
       }
     } else if (this.jumpState !== 'ground') {
       // Di udara tanpa input: tetap manusiawi (berhenti).

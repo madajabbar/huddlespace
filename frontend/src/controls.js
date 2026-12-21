@@ -31,6 +31,14 @@ export class Controls {
 
   bindKeyboard() {
     window.addEventListener('keydown', (e) => {
+      // Ctrl+D = kembali ke meja sendiri; cegah bookmark browser. Saat
+      // mengetik/modal terbuka pintasan tidak dijalankan, tapi bookmark
+      // tetap dicegah supaya tidak mengganggu.
+      if (e.ctrlKey && !e.metaKey && !e.altKey && e.code === 'KeyD') {
+        e.preventDefault();
+        if (!e.repeat && !isTyping(e) && !document.querySelector('.modal-wrap')) this.onShortcut('Ctrl+KeyD', e);
+        return;
+      }
       if (isTyping(e)) {
         if (e.code === 'Escape') { e.target.blur(); this.canvas.focus(); }
         return;
