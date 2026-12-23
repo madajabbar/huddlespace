@@ -174,6 +174,13 @@ const me = () => game.players.get(GID);
 
 console.log('\n0) Masuk');
 ok(await waitFor(() => game.players.has(GID) && game.toolbar), 'welcome diterima: pemain, toolbar, layout terpasang');
+// Panel WASD bisa disembunyikan/dimunculkan lagi, pilihan tersimpan.
+ok(game.keysToggle && !game.keysWrap.classList.contains('hidden'), 'panel WASD tampil dengan tombol sembunyikan');
+game.keysToggle.click();
+ok(game.keysWrap.classList.contains('hidden') && game.keysToggle.textContent.includes('Tombol gerak')
+  && localStorage.getItem(`hs_keys_hidden_${GID}`) === '1', 'panel WASD disembunyikan, tombol kecil untuk memunculkan lagi, tersimpan');
+game.keysToggle.click();
+ok(!game.keysWrap.classList.contains('hidden') && localStorage.getItem(`hs_keys_hidden_${GID}`) === '0', 'panel WASD dimunculkan lagi lewat tombol yang sama');
 await sleep(300);
 ok(frames > 5 && WebGLRenderer.instances[0].renders > 5, `loop render berjalan (${frames} frame)`);
 ok(game.vehicleList.length >= 4 && game.world.seats.length > 20, `kendaraan (${game.vehicleList.length}) & kursi (${game.world.seats.length}) dari server`);
@@ -206,7 +213,7 @@ ok(await waitFor(() => game.players.get(B.id).av.flags.rec === true && game.app.
 game.toolbar.recBtn.click();
 ok(await waitFor(() => B.has('media', (m) => m.id === GID && m.recording)), 'klik Record → bot melihat klien merekam');
 await sleep(1300);
-ok(game.mediaUi.rec.textContent.includes('kamu merekam') && /00:0[1-2]/.test(game.toolbar.recBtn.textContent), 'badge "kamu merekam" + durasi di tombol Record');
+ok(/REC 00:0[1-2]/.test(game.mediaUi.rec.textContent) && /00:0[1-2]/.test(game.toolbar.recBtn.textContent), 'badge "REC mm:ss" + durasi di tombol Record');
 res = await walkG(7, 12.2);
 ok(await waitFor(() => game.recorder === null && downloads.length === 1), 'keluar ruangan → rekaman berhenti otomatis & file WebM diunduh');
 ok(downloads[0] && downloads[0].size > 0 && toastText().includes('Rekaman disimpan'), `rekaman ${downloads[0] ? downloads[0].size : 0} byte + notifikasi tersimpan`);

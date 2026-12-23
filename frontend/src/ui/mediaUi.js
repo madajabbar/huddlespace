@@ -1,5 +1,7 @@
-// UI media: strip kamera/peserta di atas, panggung besar untuk berbagi layar,
-// badge REC untuk space yang sama, dan tombol aktifkan suara bila autoplay diblokir.
+// UI media: strip kamera/peserta di atas (bisa diciutkan; saat tertutup
+// tetap ada indikator kecil siapa yang sedang bicara), panggung besar untuk
+// berbagi layar, badge REC untuk space yang sama, dan tombol aktifkan suara
+// bila autoplay diblokir.
 import { h } from '../util.js';
 
 const micIcon = (on) => (on ? '🎙️' : '🔇');
@@ -19,7 +21,20 @@ export class MediaUi {
     this.strip = h('div', { class: 'media-strip' });
     this.rec = h('div', { class: 'rec-badges' });
     this.audioBtn = h('button', { class: 'btn small audio-unlock hidden', title: 'Aktifkan suara peserta', onclick: () => { this.cb.onResumeAudio(); this.cb.focusScene(); } }, '🔈 Suara');
-    this.top = h('div', { class: 'hud hud-top' }, this.rec, this.audioBtn, this.strip);
+    // Ciutkan/buka strip peserta: keadaan tersimpan per pengguna
+    // (localStorage), indikator bicara tetap tampil saat strip tertutup.
+    this.stripCollapsed = false;
+    this.stripUserId = null;
+    this.speakingNames = [];
+    this.stripToggle = h('button', {
+      class: 'btn small ghost strip-toggle',
+      title: 'Sembunyikan/tampilkan panel peserta (mic & kamera)',
+      'aria-expanded': 'true',
+      onclick: () => { this.setStripCollapsed(!this.stripCollapsed, true); this.cb.focusScene(); },
+    }, '👥 Sembunyikan peserta');
+    this.speakingChip = h('div', { class: 'speaking-chip glass hidden', title: 'Sedang bicara' });
+    this.mediaBar = h('div', { class: 'media-bar hidden' }, this.stripToggle, this.speakingChip);
+    this.top = h('div', { class: 'hud hud-top' }, this.rec, this.audioBtn, this.mediaBar, this.strip);
 
     this.stageVideo = h('video', { autoplay: '', playsinline: '', muted: '' });
     this.stageVideo.muted = true;
@@ -46,12 +61,40 @@ export class MediaUi {
     this.lastState = null;
   }
 
+  /** Kunci localStorage keadaan strip untuk satu pengguna. */
+  stripKey() {
+    return this.stripUserId ? `hs_media_strip_collapsed_${this.stripUserId}` : null;
+  }
+
+  /** Ciutkan/buka strip peserta. save=true menyimpan pilihan pengguna. */
+  setStripCollapsed(collapsed, save = false) {
+    this.stripCollapsed = !!collapsed;
+    this.strip.classList.toggle('collapsed', this.stripCollapsed);
+    this.stripToggle.textContent = this.stripCollapsed ? '👥 Tampilkan peserta' : '👥 Sembunyikan peserta';
+    this.stripToggle.setAttribute('aria-expanded', String(!this.stripCollapsed));
+    this.applySpeakingChip();
+    if (save && this.stripKey()) {
+      try { localStorage.setItem(this.stripKey(), this.stripCollapsed ? '1' : '0'); } catch { /* abaikan */ }
+    }
+  }
+
+  /** Indikator kecil siapa yang bicara, hanya saat strip tertutup. */
+  applySpeakingChip() {
+    const show = this.stripCollapsed && this.speakingNames.length > 0;
+    this.speakingChip.classList.toggle('hidden', !show);
+    if (show) this.speakingChip.textContent = `🎙️ ${this.speakingNames.join(', ')}`;
+  }
+
   /** Tandai tile orang yang lagi ngomong (ring menyala). ids: Set id pemain. */
   setSpeaking(ids, myId) {
+    const names = [];
     for (const [k, t] of this.tiles) {
       const on = k === 'me' ? ids.has(myId) : ids.has(Number(k.slice(1)));
       t.el.classList.toggle('speaking', !!on);
+      if (on && t.name) names.push(t.name.replace(/ \(kamu\)$/, ' (kamu)'));
     }
+    this.speakingNames = names;
+    this.applySpeakingChip();
   }
 
   /** Panel share melayang: seret bilah judul untuk pindah, seret pojok kanan
@@ -227,6 +270,12 @@ export class MediaUi {
   render(state) {
     this.lastState = state;
     const { me, peers } = state;
+    if (me.id && this.stripUserId !== me.id) {
+      this.stripUserId = me.id;
+      let saved = null;
+      try { saved = localStorage.getItem(this.stripKey()); } catch { /* abaikan */ }
+      this.setStripCollapsed(saved === '1');
+    }
     this.audioBtn.classList.toggle('hidden', !state.audioBlocked || !peers.length);
 
     // --- REC: siapa pun di space ini (termasuk kamu) yang sedang merekam ---
@@ -270,6 +319,7 @@ export class MediaUi {
         this.tiles.set(k, t);
         this.strip.append(el);
       }
+      t.name = w.name;
       t.el.classList.toggle('cam', !!w.track);
       t.el.classList.toggle('self', !!w.self);
       // !! penting: tile sendiri tidak punya conn; toggle(nama, undefined)
@@ -281,6 +331,7 @@ export class MediaUi {
       t.label.textContent = `${micIcon(w.mic)} ${w.name}`;
     }
     this.strip.classList.toggle('hidden', want.size === 0);
+    this.mediaBar.classList.toggle('hidden', want.size === 0);
 
     // --- panggung berbagi layar ---
     const sharers = [];

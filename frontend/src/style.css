@@ -183,6 +183,9 @@ kbd {
 .keys .k.shift { grid-column: 1 / span 3; font-size: 10px; }
 .keys .k.empty { visibility: hidden; }
 .hint { font-size: 11px; color: var(--muted); margin-top: 6px; text-align: center; max-width: 200px; }
+.keys-col { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.keys-toggle { pointer-events: auto; opacity: .85; }
+.keys-toggle:hover { opacity: 1; }
 
 /* Toast & notifikasi */
 .toasts { position: absolute; bottom: 96px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; gap: 8px; z-index: 30; align-items: center; pointer-events: none; }
@@ -318,7 +321,11 @@ kbd {
 /* ---------- Tahap 2: strip media, panggung share, REC ---------- */
 .hud-top { top: 14px; left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; max-width: calc(100% - 640px); min-width: 200px; }
 .media-strip { display: flex; gap: 6px; flex-wrap: wrap; justify-content: center; pointer-events: auto; }
-.media-strip.hidden { display: none; }
+.media-strip.hidden, .media-strip.collapsed { display: none; }
+.media-bar { display: flex; gap: 6px; align-items: center; justify-content: center; pointer-events: auto; flex-wrap: wrap; }
+.strip-toggle { opacity: .85; }
+.strip-toggle:hover { opacity: 1; }
+.speaking-chip { padding: 5px 12px; border-radius: 99px; font-size: 12px; font-weight: 700; color: var(--ok); border-color: rgba(123,211,137,.55); }
 .tile { position: relative; height: 34px; min-width: 34px; border-radius: 10px; overflow: hidden; background: var(--glass-bg); border: 1px solid rgba(214,165,78,.35); display: flex; align-items: center; }
 .tile video { display: none; }
 .tile .lbl { padding: 0 10px; font-size: 12px; font-weight: 600; white-space: nowrap; }

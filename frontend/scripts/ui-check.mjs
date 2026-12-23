@@ -123,6 +123,17 @@ ok(byText(mui.rec, '⏹ Simpan') === stopBtn && mui.rec.textContent.includes('RE
 stopBtn.click();
 ok(mcalls.includes('stopRecord'), 'tombol "⏹ Simpan" memanggil onStopRecord');
 ok(!mui.audioBtn.classList.contains('hidden'), 'tombol "aktifkan suara" muncul bila autoplay diblokir');
+// Strip peserta bisa diciutkan; indikator bicara tetap tampil saat tertutup.
+ok(!mui.mediaBar.classList.contains('hidden') && mui.stripToggle.textContent.includes('Sembunyikan peserta'), 'tombol ciutkan strip peserta tampil');
+mui.stripToggle.click();
+ok(mui.strip.classList.contains('collapsed') && mui.stripToggle.textContent.includes('Tampilkan peserta'), 'strip peserta diciutkan lewat tombol');
+ok(localStorage.getItem('hs_media_strip_collapsed_1') === '1', 'keadaan strip tersimpan per pengguna di localStorage');
+mui.setSpeaking(new Set([3]), 1);
+ok(!mui.speakingChip.classList.contains('hidden') && mui.speakingChip.textContent.includes('Budi'), 'strip tertutup: indikator kecil menunjukkan siapa yang bicara');
+mui.setSpeaking(new Set(), 1);
+ok(mui.speakingChip.classList.contains('hidden'), 'tidak ada yang bicara: indikator kecil hilang');
+mui.stripToggle.click();
+ok(!mui.strip.classList.contains('collapsed') && localStorage.getItem('hs_media_strip_collapsed_1') === '0', 'strip peserta dibuka lagi dan pilihan tersimpan');
 mui.render(state({ me: { screen: new FakeStream([new FakeTrack('video')]) } }));
 ok(mui.stageTabs.querySelectorAll('button').length === 2, 'dua presenter berdekatan (area terbuka) → tab pilihan layar');
 mui.stageMin.click();
@@ -172,6 +183,11 @@ ok(unlocked[0] === 'meeting-besar', 'admin: "Buka paksa" mengirim admin_unlock u
 // Akun uji bukan admin: server menolak /api/admin/audit (403) dan panel menampilkannya
 // tanpa crash. Isi log untuk admin diuji di tes integrasi Rust.
 ok(adm.textContent.includes('Log audit terbaru') && /Gagal memuat log/.test(adm.textContent), 'admin: bagian log audit tampil; penolakan server (non-admin) ditampilkan tanpa crash');
+// Report kehadiran: bagian + pilihan tanggal + tombol unduh tampil; akun uji
+// bukan admin sehingga server menolak (403) dan panel menampilkannya.
+ok(adm.textContent.includes('Report kehadiran harian') && adm.textContent.includes('Unduh CSV') && adm.textContent.includes('Unduh JSON'), 'admin: bagian report kehadiran + tombol unduh CSV/JSON tampil');
+ok(adm.querySelectorAll('input').filter((i) => i.type === 'date').length === 2, 'admin: report punya pilihan tanggal awal & akhir');
+ok(/Gagal memuat report kehadiran/.test(adm.textContent), 'admin: report kehadiran ditolak server untuk non-admin, ditampilkan tanpa crash');
 adm.remove();
 
 console.log('\nPemotong foto');

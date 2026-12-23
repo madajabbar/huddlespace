@@ -200,14 +200,26 @@ export class Game {
       focusScene: () => this.focusScene(),
     });
 
-    // Joystick + indikator tombol gerak.
+    // Joystick + indikator tombol gerak. Panel WASD + petunjuk bisa
+    // disembunyikan (pilihan tersimpan per pengguna); tombol kecilnya
+    // selalu ada untuk memunculkan lagi. Joystick tetap tampil.
     this.joyEl = h('div', { class: 'joystick', title: 'Joystick: tarik untuk berjalan (tarik penuh = lari)' }, h('div', { class: 'knob' }));
     const k = (label, dir, extra = '') => h('div', { class: `k ${extra}`, 'data-dir': dir || null }, label);
     this.keysEl = h('div', { class: 'keys glass', title: 'Tombol gerak: WASD atau panah · Shift = lari' },
       k('', null, 'empty'), k('W ↑', 'up'), k('', null, 'empty'),
       k('A ←', 'left'), k('S ↓', 'down'), k('D →', 'right'),
       h('div', { class: 'k shift', 'data-shift': '' }, 'SHIFT · lari'));
-    this.stage.append(h('div', { class: 'hud hud-bl' }, this.joyEl, h('div', {}, this.keysEl, h('div', { class: 'hint' }, 'Drag = putar · Scroll = zoom · Klik lantai = jalan · E = duduk/naik · G = lambai · Ctrl+D = ke meja sendiri + duduk'))));
+    this.keysWrap = h('div', { class: 'keys-wrap' }, this.keysEl,
+      h('div', { class: 'hint' }, 'Drag = putar · Scroll = zoom · Klik lantai = jalan · E = duduk/naik · G = lambai · Ctrl+D = ke meja sendiri + duduk'));
+    this.keysToggle = h('button', {
+      class: 'btn small ghost keys-toggle',
+      title: 'Sembunyikan/tampilkan panel tombol gerak (WASD)',
+      'aria-expanded': 'true',
+      onclick: () => { this.setKeysHidden(!this.keysHidden, true); this.focusScene(); },
+    }, '⌨️ Sembunyikan');
+    this.stage.append(h('div', { class: 'hud hud-bl' }, this.joyEl,
+      h('div', { class: 'keys-col' }, this.keysToggle, this.keysWrap)));
+    this.initKeysPanel();
 
     // Arena boxing: klik kiri = pukul, tahan klik kanan = tangkis (J/K di keyboard).
     this.stage.addEventListener('pointerdown', (e) => this.onStagePointer(e, true));
@@ -233,6 +245,56 @@ export class Game {
       onShortcutUp: (code) => { if ((code === 'KeyK' || code === '*') && this.blocking) this.setBlock(false); },
       onManualMove: () => this.cancelPath(),
     });
+  }
+
+  /** Keadaan panel WASD dari localStorage (per pengguna). */
+  initKeysPanel() {
+    this.keysHidden = false;
+    this.keysManual = false; // pengguna pernah memilih sendiri: jangan otomatis
+    this.keysMoveSecs = 0;
+    try {
+      const saved = localStorage.getItem(`hs_keys_hidden_${this.me.id}`);
+      if (saved != null) {
+        this.keysManual = true;
+        this.setKeysHidden(saved === '1');
+      }
+      this.keysMoveSecs = Number(localStorage.getItem(`hs_keys_move_secs_${this.me.id}`)) || 0;
+    } catch { /* localStorage tidak tersedia: panel tetap tampil */ }
+  }
+
+  setKeysHidden(hidden, save = false) {
+    this.keysHidden = !!hidden;
+    if (this.keysWrap) this.keysWrap.classList.toggle('hidden', this.keysHidden);
+    if (this.keysToggle) {
+      this.keysToggle.textContent = this.keysHidden ? '⌨️ Tombol gerak' : '⌨️ Sembunyikan';
+      this.keysToggle.setAttribute('aria-expanded', String(!this.keysHidden));
+    }
+    if (save) {
+      this.keysManual = true;
+      try { localStorage.setItem(`hs_keys_hidden_${this.me.id}`, this.keysHidden ? '1' : '0'); } catch { /* abaikan */ }
+    }
+  }
+
+  /**
+   * Sembunyi otomatis sekali saja setelah pengguna terbukti mahir bergerak
+   * dengan WASD/panah (total ±90 detik bergerak, terakumulasi antar sesi),
+   * dan hanya bila ia belum pernah memilih sendiri. Pilihan manual lewat
+   * tombol ⌨️ selalu menang dan mematikan otomatisasi ini.
+   */
+  trackKeysPractice(dt) {
+    if (this.keysHidden || this.keysManual || !this.controls) return;
+    const d = this.controls.dirs;
+    if (!d.up && !d.down && !d.left && !d.right) return;
+    this.keysMoveSecs += dt;
+    if (this.keysMoveSecs >= 90) {
+      this.setKeysHidden(true, true);
+      this.hud.toast('Panel tombol gerak disembunyikan karena kamu sudah mahir. Munculkan lagi lewat tombol ⌨️ Tombol gerak di kiri bawah.', { timeout: 6000 });
+      return;
+    }
+    // Simpan berkala (tiap ±5 detik bergerak), bukan tiap frame.
+    if (Math.floor(this.keysMoveSecs) % 5 === 0) {
+      try { localStorage.setItem(`hs_keys_move_secs_${this.me.id}`, String(Math.floor(this.keysMoveSecs))); } catch { /* abaikan */ }
+    }
   }
 
   focusScene() {
@@ -2136,6 +2198,7 @@ export class Game {
 
   frame() {
     const dt = Math.min(0.05, this.clock.getDelta());
+    this.trackKeysPractice(dt);
     const now = this.now();
     if (this.world && this.players.has(this.me.id)) {
       const speed = this.stepLocal(dt);
