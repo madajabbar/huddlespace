@@ -90,6 +90,27 @@ const MIGRATIONS: &[(i64, &str)] = &[
     (4, "ALTER TABLE users ADD COLUMN body_avatar TEXT;"),
     // Avatar 3D GLB/VRM unggahan (nama file di data/model-avatars). Aditif.
     (5, "ALTER TABLE users ADD COLUMN model_avatar TEXT;"),
+    // Report kehadiran: satu baris per sesi terhubung di ruang (WebSocket
+    // setelah login). `ended_at` kosong = masih berjalan; `last_seen_at`
+    // diperbarui berkala supaya sesi yang ditinggal server mati bisa ditutup
+    // jujur di tanda terakhirnya, bukan di waktu restart. Aditif.
+    (
+        6,
+        r#"
+    CREATE TABLE IF NOT EXISTS presence_sessions (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        user_id      INTEGER NOT NULL REFERENCES users(id),
+        started_at   INTEGER NOT NULL,
+        last_seen_at INTEGER NOT NULL,
+        ended_at     INTEGER,
+        end_reason   TEXT
+    );
+    CREATE INDEX IF NOT EXISTS presence_sessions_user_start
+        ON presence_sessions(user_id, started_at);
+    CREATE INDEX IF NOT EXISTS presence_sessions_start
+        ON presence_sessions(started_at);
+    "#,
+    ),
 ];
 
 /// Kolom `users` yang dibaca `map_user` (urutan penting).
@@ -753,6 +774,122 @@ impl Db {
         Ok(Ok(target))
     }
 
+    // ---------- sesi kehadiran (report harian) ----------
+
+    /// Catat awal sesi kehadiran (koneksi WebSocket masuk ruang). Baris tidak
+    /// pernah dihapus; selesai hanya mengisi `ended_at` + `end_reason`.
+    pub fn start_presence_session(&self, user_id: i64) -> rusqlite::Result<i64> {
+        self.start_presence_session_at(user_id, now_secs())
+    }
+
+    pub fn start_presence_session_at(
+        &self,
+        user_id: i64,
+        started_at: i64,
+    ) -> rusqlite::Result<i64> {
+        self.with(|c| {
+            c.execute(
+                "INSERT INTO presence_sessions (user_id, started_at, last_seen_at) VALUES (?1, ?2, ?2)",
+                params![user_id, started_at],
+            )?;
+            Ok(c.last_insert_rowid())
+        })
+    }
+
+    /// Tanda masih terhubung (dipanggil berkala selama koneksi hidup).
+    pub fn touch_presence_session(&self, id: i64) -> rusqlite::Result<()> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE presence_sessions SET last_seen_at = ?1 WHERE id = ?2 AND ended_at IS NULL",
+                params![now_secs(), id],
+            )
+            .map(|_| ())
+        })
+    }
+
+    /// Akhiri satu sesi. Idempoten: sesi yang sudah berakhir tidak ditimpa,
+    /// jadi alasan pertama (mis. logout) menang atas disconnect sesudahnya.
+    pub fn end_presence_session(&self, id: i64, reason: &str) -> rusqlite::Result<()> {
+        self.end_presence_session_at(id, now_secs(), reason)
+    }
+
+    pub fn end_presence_session_at(
+        &self,
+        id: i64,
+        ended_at: i64,
+        reason: &str,
+    ) -> rusqlite::Result<()> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE presence_sessions SET ended_at = MAX(?1, started_at), end_reason = ?2
+                 WHERE id = ?3 AND ended_at IS NULL",
+                params![ended_at, reason, id],
+            )
+            .map(|_| ())
+        })
+    }
+
+    /// Akhiri semua sesi berjalan milik satu pengguna (logout).
+    pub fn end_open_presence_sessions(
+        &self,
+        user_id: i64,
+        reason: &str,
+    ) -> rusqlite::Result<usize> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE presence_sessions
+                 SET ended_at = MAX(?1, started_at), end_reason = ?2
+                 WHERE user_id = ?3 AND ended_at IS NULL",
+                params![now_secs(), reason, user_id],
+            )
+        })
+    }
+
+    /// Tutup sesi yang tertinggal terbuka oleh proses server sebelumnya
+    /// (mati/restart tanpa disconnect bersih). Waktu selesai = tanda
+    /// terakhir sesi itu terlihat, bukan waktu server hidup lagi, supaya
+    /// durasi tidak menggelembung selama server mati.
+    pub fn close_stale_presence_sessions(&self) -> rusqlite::Result<usize> {
+        self.with(|c| {
+            c.execute(
+                "UPDATE presence_sessions
+                 SET ended_at = MAX(last_seen_at, started_at), end_reason = 'server_restart'
+                 WHERE ended_at IS NULL",
+                [],
+            )
+        })
+    }
+
+    /// Sesi yang tumpang tindih rentang [from_ts, to_ts) untuk report.
+    /// Sesi yang masih berjalan selalu ikut bila sudah mulai sebelum to_ts.
+    pub fn presence_sessions_overlapping(
+        &self,
+        from_ts: i64,
+        to_ts: i64,
+    ) -> rusqlite::Result<Vec<crate::attendance::PresenceRow>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT ps.id, ps.user_id, u.username, u.display_name,
+                        ps.started_at, ps.ended_at, ps.end_reason
+                 FROM presence_sessions ps JOIN users u ON u.id = ps.user_id
+                 WHERE ps.started_at < ?2 AND (ps.ended_at IS NULL OR ps.ended_at > ?1)
+                 ORDER BY ps.started_at, ps.id",
+            )?;
+            let rows = st.query_map(params![from_ts, to_ts], |r| {
+                Ok(crate::attendance::PresenceRow {
+                    id: r.get(0)?,
+                    user_id: r.get(1)?,
+                    username: r.get(2)?,
+                    display_name: r.get(3)?,
+                    started_at: r.get(4)?,
+                    ended_at: r.get(5)?,
+                    end_reason: r.get(6)?,
+                })
+            })?;
+            rows.collect()
+        })
+    }
+
     pub fn audit(&self, user_id: Option<i64>, action: &str, detail: &str) -> rusqlite::Result<()> {
         self.with(|c| {
             c.execute(
@@ -982,6 +1119,49 @@ mod tests {
         drop(db);
         let db = Db::open(dir.path()).unwrap();
         assert_eq!(db.user_by_id(u.id).unwrap().unwrap().username, "mada");
+    }
+
+    #[test]
+    fn presence_sessions_lifecycle_and_stale_close() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(dir.path()).unwrap();
+        let u = db.create_user("mada", "Mada", "hash", "{}").unwrap();
+
+        // Sesi selesai normal; alasan pertama tidak ditimpa panggilan kedua.
+        let s1 = db.start_presence_session_at(u.id, 1_000).unwrap();
+        db.end_presence_session_at(s1, 4_600, "logout").unwrap();
+        db.end_presence_session_at(s1, 9_999, "disconnect").unwrap();
+        // Sesi masih berjalan.
+        let s2 = db.start_presence_session_at(u.id, 5_000).unwrap();
+
+        let rows = db.presence_sessions_overlapping(0, 10_000).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].ended_at, Some(4_600));
+        assert_eq!(rows[0].end_reason.as_deref(), Some("logout"));
+        assert_eq!(rows[1].ended_at, None, "masih berjalan");
+
+        // Rentang yang tidak tumpang tindih sesi selesai tidak mengambilnya,
+        // tetapi sesi berjalan yang sudah mulai tetap ikut.
+        let rows = db.presence_sessions_overlapping(4_700, 5_500).unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].id, s2);
+
+        // Server mati: sesi terbuka ditutup di tanda terakhirnya.
+        assert_eq!(db.close_stale_presence_sessions().unwrap(), 1);
+        let rows = db.presence_sessions_overlapping(0, 10_000).unwrap();
+        assert_eq!(rows[1].ended_at, Some(5_000), "last_seen_at awal = mulai");
+        assert_eq!(rows[1].end_reason.as_deref(), Some("server_restart"));
+        assert_eq!(db.close_stale_presence_sessions().unwrap(), 0);
+
+        // Logout menutup semua sesi berjalan pengguna itu saja.
+        let v = db.create_user("moona", "Moona", "hash", "{}").unwrap();
+        db.start_presence_session(u.id).unwrap();
+        let sv = db.start_presence_session(v.id).unwrap();
+        assert_eq!(db.end_open_presence_sessions(u.id, "logout").unwrap(), 1);
+        let rows = db.presence_sessions_overlapping(0, i64::MAX).unwrap();
+        let open: Vec<_> = rows.iter().filter(|r| r.ended_at.is_none()).collect();
+        assert_eq!(open.len(), 1);
+        assert_eq!(open[0].id, sv);
     }
 
     #[test]

@@ -368,6 +368,12 @@ kbd {
 .crop-body input[type=range] { width: 100%; accent-color: var(--brass); }
 .audit-box { max-height: 220px; overflow: auto; }
 .claims-table.audit td { font-size: 12px; padding: 4px 6px; }
+/* Report kehadiran di panel admin */
+.admin-grid.att-range .field { width: 150px; }
+.att-scroll { max-height: 320px; overflow: auto; }
+.claims-table.att td { vertical-align: top; white-space: nowrap; }
+.claims-table.att td.att-detail { white-space: normal; font-size: 12px; color: var(--cream-dim); }
+.att-running { color: var(--ok); font-size: 11px; font-weight: 700; }
 
 @media (max-width: 900px) {
   .hud-top { top: auto; bottom: 150px; max-width: calc(100% - 20px); left: 50%; }

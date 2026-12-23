@@ -12,7 +12,7 @@ use axum::{
     Json, Router,
     body::Bytes,
     extract::{
-        ConnectInfo, FromRequestParts, Path, State, WebSocketUpgrade,
+        ConnectInfo, FromRequestParts, Path, Query, State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
     http::{HeaderMap, HeaderValue, StatusCode, header, request::Parts},
@@ -29,6 +29,7 @@ use tower_http::{
 };
 
 use crate::{
+    attendance,
     auth::{self, LoginLimiter, RateLimiter},
     avatar::Avatar,
     brand,
@@ -54,14 +55,15 @@ pub const MODEL_AVATAR_MAX_BYTES: usize = 50 * 1024 * 1024;
 /// Hub + koneksi aktif di bawah satu kunci, supaya urutan pesan konsisten.
 pub struct Presence {
     pub hub: Hub,
-    conns: HashMap<PlayerId, (u64, mpsc::UnboundedSender<String>)>,
+    /// id pemain -> (nomor koneksi, pengirim, id sesi kehadiran bila tercatat)
+    conns: HashMap<PlayerId, (u64, mpsc::UnboundedSender<String>, Option<i64>)>,
     next_conn: u64,
 }
 
 impl Presence {
     fn dispatch(&self, out: Outbox) {
         for (to, msg) in out {
-            if let Some((_, tx)) = self.conns.get(&to)
+            if let Some((_, tx, _)) = self.conns.get(&to)
                 && let Ok(s) = serde_json::to_string(&msg)
             {
                 let _ = tx.send(s);
@@ -83,6 +85,14 @@ pub struct AppState {
 impl AppState {
     pub fn new(config: Config) -> Result<AppState, String> {
         let db = Db::open(&config.data_dir)?;
+        // Sesi kehadiran yang masih terbuka pasti milik proses sebelumnya
+        // (proses ini belum menerima koneksi): tutup di tanda terakhirnya
+        // supaya report tidak menggelembung selama server mati.
+        match db.close_stale_presence_sessions() {
+            Ok(0) => {}
+            Ok(n) => tracing::info!("{n} sesi kehadiran tertinggal ditutup (server restart)"),
+            Err(e) => tracing::error!("menutup sesi kehadiran tertinggal gagal: {e}"),
+        }
         let hub = Hub::new(WorldDef::embedded(), db.clone())?;
         let config = Arc::new(config);
         Ok(AppState {
@@ -179,6 +189,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/admin/audit", get(admin_audit))
         .route("/api/admin/space-name", put(admin_space_name))
         .route("/api/admin/users", get(admin_users))
+        .route("/api/admin/attendance", get(admin_attendance))
         .route("/api/admin/users/{id}/admin", put(admin_set_admin))
         .route(
             "/api/admin/email-domains",
@@ -1310,8 +1321,11 @@ async fn login_email_verify(
 }
 
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {
-    if let Some((_, th)) = current_user(&state, &headers) {
+    if let Some((u, th)) = current_user(&state, &headers) {
         let _ = state.db.revoke_session(&th);
+        // Report kehadiran: alasan berakhirnya "logout", bukan disconnect
+        // yang menyusul saat klien menutup WebSocket sesudah ini.
+        let _ = state.db.end_open_presence_sessions(u.id, "logout");
     }
     let mut res = Json(json!({ "ok": true })).into_response();
     if let Ok(v) = HeaderValue::from_str(&auth::clear_cookie(state.config.cookie_secure)) {
@@ -1978,6 +1992,106 @@ fn require_admin(state: &AppState, headers: &HeaderMap) -> Result<UserRow, Respo
     Ok(u)
 }
 
+#[derive(Deserialize)]
+struct AttendanceQuery {
+    /// Tanggal awal inklusif "YYYY-MM-DD" (Asia/Jakarta). Bawaan: 6 hari
+    /// sebelum tanggal akhir (report seminggu terakhir).
+    from: Option<String>,
+    /// Tanggal akhir inklusif "YYYY-MM-DD" (Asia/Jakarta). Bawaan: hari ini.
+    to: Option<String>,
+    /// "json" (bawaan) atau "csv" (unduhan).
+    format: Option<String>,
+    /// "1" = paksa unduhan (untuk JSON); CSV selalu unduhan.
+    unduh: Option<String>,
+}
+
+/// Report kehadiran harian per akun (khusus admin, ditegakkan server):
+/// total durasi terhubung di ruang, jam mulai pertama, jam akhir terakhir,
+/// dan detail sesi per hari Asia/Jakarta. Lihat `attendance.rs`.
+async fn admin_attendance(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<AttendanceQuery>,
+) -> Response {
+    if let Err(r) = require_admin(&state, &headers) {
+        return r;
+    }
+    let now = crate::db::now_secs();
+    let to_days = match q.to.as_deref() {
+        Some(s) => match attendance::parse_date(s) {
+            Some(d) => d,
+            None => {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "tanggal akhir tidak valid, pakai format YYYY-MM-DD",
+                );
+            }
+        },
+        None => attendance::jakarta_day(now),
+    };
+    let from_days = match q.from.as_deref() {
+        Some(s) => match attendance::parse_date(s) {
+            Some(d) => d,
+            None => {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "tanggal awal tidak valid, pakai format YYYY-MM-DD",
+                );
+            }
+        },
+        None => to_days - 6,
+    };
+    if from_days > to_days {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "tanggal awal tidak boleh setelah tanggal akhir",
+        );
+    }
+    if to_days - from_days > 365 {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "rentang report maksimal 366 hari; persempit tanggalnya",
+        );
+    }
+    let format = q.format.as_deref().unwrap_or("json");
+    if format != "json" && format != "csv" {
+        return api_error(StatusCode::BAD_REQUEST, "format harus json atau csv");
+    }
+    let rows = match state.db.presence_sessions_overlapping(
+        attendance::day_start_ts(from_days),
+        attendance::day_start_ts(to_days + 1),
+    ) {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::error!("report kehadiran gagal dibaca: {e}");
+            return api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "gagal membaca report kehadiran",
+            );
+        }
+    };
+    let report = attendance::build_report(&rows, from_days, to_days, now);
+    let filename = format!("kehadiran-{}-sd-{}.{}", report.from, report.to, format);
+    if format == "csv" {
+        let mut res = attendance::report_csv(&report).into_response();
+        res.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("text/csv; charset=utf-8"),
+        );
+        if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"{filename}\"")) {
+            res.headers_mut().insert(header::CONTENT_DISPOSITION, v);
+        }
+        return res;
+    }
+    let mut res = Json(report).into_response();
+    if q.unduh.as_deref() == Some("1")
+        && let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"{filename}\""))
+    {
+        res.headers_mut().insert(header::CONTENT_DISPOSITION, v);
+    }
+    res
+}
+
 async fn admin_users(State(state): State<AppState>, headers: HeaderMap) -> Response {
     if let Err(r) = require_admin(&state, &headers) {
         return r;
@@ -2212,12 +2326,23 @@ async fn run_socket(state: AppState, user: UserRow, socket: WebSocket) {
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
     let id = user.id;
 
+    // Catat sesi kehadiran sebelum masuk hub; gagal catat tidak boleh
+    // menghalangi orang masuk ruang (cukup dicatat di log server).
+    let presence_id = match state.db.start_presence_session(id) {
+        Ok(pid) => Some(pid),
+        Err(e) => {
+            tracing::error!("catat sesi kehadiran {} gagal: {e}", user.username);
+            None
+        }
+    };
+    let mut replaced_presence: Option<i64> = None;
     let conn_id = {
         let mut p = state.presence();
         p.next_conn += 1;
         let conn_id = p.next_conn;
         // Akun yang sama dibuka lagi: tutup koneksi lama.
-        if let Some((_, old)) = p.conns.remove(&id) {
+        if let Some((_, old, old_presence)) = p.conns.remove(&id) {
+            replaced_presence = old_presence;
             let _ = old.send(
                 serde_json::to_string(&ServerMsg::Kicked {
                     reason: "Akunmu dibuka di tab/perangkat lain.".into(),
@@ -2227,7 +2352,7 @@ async fn run_socket(state: AppState, user: UserRow, socket: WebSocket) {
             let out = p.hub.leave(id);
             p.dispatch(out);
         }
-        p.conns.insert(id, (conn_id, tx));
+        p.conns.insert(id, (conn_id, tx, presence_id));
         let info = JoinInfo {
             id,
             name: user.display_name.clone(),
@@ -2241,6 +2366,9 @@ async fn run_socket(state: AppState, user: UserRow, socket: WebSocket) {
         p.dispatch(out);
         conn_id
     };
+    if let Some(old_pid) = replaced_presence {
+        let _ = state.db.end_presence_session(old_pid, "replaced");
+    }
     tracing::info!("{} terhubung", user.username);
 
     let writer = tokio::spawn(async move {
@@ -2256,7 +2384,23 @@ async fn run_socket(state: AppState, user: UserRow, socket: WebSocket) {
         let _ = sink.send(Message::Close(None)).await;
     });
 
-    while let Some(Ok(msg)) = stream.next().await {
+    // Tanda masih terhubung untuk report kehadiran: bila server mati
+    // mendadak, sesi ditutup di tanda terakhir ini (maks. meleset ±60 detik).
+    let mut touch = tokio::time::interval(Duration::from_secs(60));
+    touch.tick().await; // tick pertama langsung; lewati
+    loop {
+        let msg = tokio::select! {
+            m = stream.next() => match m {
+                Some(Ok(msg)) => msg,
+                _ => break,
+            },
+            _ = touch.tick() => {
+                if let Some(pid) = presence_id {
+                    let _ = state.db.touch_presence_session(pid);
+                }
+                continue;
+            }
+        };
         let text = match msg {
             Message::Text(t) => t,
             Message::Close(_) => break,
@@ -2265,7 +2409,7 @@ async fn run_socket(state: AppState, user: UserRow, socket: WebSocket) {
         let parsed: Result<ClientMsg, _> = serde_json::from_str(text.as_str());
         let mut p = state.presence();
         // Koneksi ini sudah digantikan tab lain: abaikan.
-        if p.conns.get(&id).map(|(c, _)| *c) != Some(conn_id) {
+        if p.conns.get(&id).map(|(c, _, _)| *c) != Some(conn_id) {
             break;
         }
         let out = match parsed {
@@ -2282,11 +2426,16 @@ async fn run_socket(state: AppState, user: UserRow, socket: WebSocket) {
 
     {
         let mut p = state.presence();
-        if p.conns.get(&id).map(|(c, _)| *c) == Some(conn_id) {
+        if p.conns.get(&id).map(|(c, _, _)| *c) == Some(conn_id) {
             p.conns.remove(&id);
             let out = p.hub.leave(id);
             p.dispatch(out);
         }
+    }
+    // Akhiri sesi kehadiran. Bila sudah diakhiri lebih dulu (logout /
+    // digantikan tab lain), panggilan ini tidak menimpa alasan pertama.
+    if let Some(pid) = presence_id {
+        let _ = state.db.end_presence_session(pid, "disconnect");
     }
     writer.abort();
     tracing::info!("{} terputus", user.username);

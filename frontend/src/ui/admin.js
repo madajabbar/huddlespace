@@ -1,5 +1,5 @@
-// Pengaturan admin: nama ruang, jumlah meja (baris × kolom), lepas claim, buka
-// paksa ruangan terkunci, dan log audit terbaru.
+// Pengaturan admin: report kehadiran harian, nama ruang, jumlah meja
+// (baris × kolom), lepas claim, buka paksa ruangan terkunci, dan log audit.
 import { h } from '../util.js';
 import { api } from '../api.js';
 
@@ -30,7 +30,101 @@ export function spaceNameError(raw) {
   return '';
 }
 
+/** Tanggal hari ini di Asia/Jakarta sebagai "YYYY-MM-DD". */
+export function jakartaToday() {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Jakarta', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).format(new Date());
+}
+
+/** Geser tanggal "YYYY-MM-DD" sejumlah hari (aritmetika UTC, tanpa zona). */
+export function shiftDate(iso, days) {
+  const d = new Date(`${iso}T00:00:00Z`);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+
+/** Validasi rentang report di klien (server tetap memvalidasi ulang). */
+export function attendanceRangeError(from, to) {
+  if (!from || !to) return 'Pilih tanggal awal dan tanggal akhir dulu.';
+  if (from > to) return 'Tanggal awal tidak boleh setelah tanggal akhir.';
+  if (shiftDate(from, 366) <= to) return 'Rentang report maksimal 366 hari; persempit tanggalnya.';
+  return '';
+}
+
 export function openAdmin({ world, claims, locks = [], onRelease, onUnlock, toast, spaceName = 'HuddleSpace' }) {
+  // ---- Report kehadiran harian ----
+  const attToday = jakartaToday();
+  const attFrom = h('input', { type: 'date', value: shiftDate(attToday, -6), 'aria-label': 'Tanggal awal report kehadiran' });
+  const attTo = h('input', { type: 'date', value: attToday, 'aria-label': 'Tanggal akhir report kehadiran' });
+  const attBox = h('div', { class: 'note' }, 'Memuat report…');
+  const attMsg = h('div');
+  const attError = (text) => {
+    attMsg.innerHTML = '';
+    if (text) attMsg.append(h('div', { class: 'form-error' }, text));
+  };
+  const renderAttendance = (r) => {
+    attBox.innerHTML = '';
+    attBox.className = '';
+    if (!r.days.length) {
+      attBox.className = 'note';
+      attBox.textContent = 'Belum ada sesi kehadiran pada rentang ini. Pencatatan dimulai sejak fitur report terpasang; hari sebelum itu kosong bukan berarti tidak hadir.';
+      return;
+    }
+    const detail = (d) => h('td', { class: 'att-detail' }, ...d.sessions.map((s) => h('div', {},
+      `${s.start}–${s.end} (${s.duration_label}, ${s.end_reason})`,
+      s.continued_from_previous_day ? ' [lanjutan hari sebelumnya]' : '',
+      s.continues_next_day ? ' [lanjut hari berikutnya]' : '')));
+    attBox.append(h('div', { class: 'att-scroll' }, h('table', { class: 'claims-table att' },
+      h('thead', {}, h('tr', {},
+        h('th', {}, 'Tanggal'), h('th', {}, 'Pengguna'), h('th', {}, 'Masuk pertama'),
+        h('th', {}, 'Keluar terakhir'), h('th', {}, 'Total'), h('th', {}, 'Detail sesi'))),
+      h('tbody', {}, ...r.days.map((d) => h('tr', {},
+        h('td', {}, d.date),
+        h('td', {}, `${d.display_name} (@${d.username})`, d.running ? h('div', { class: 'att-running' }, '● sedang berjalan') : ''),
+        h('td', {}, d.first_start),
+        h('td', {}, d.last_end),
+        h('td', {}, h('b', {}, d.total_label)),
+        detail(d)))))));
+  };
+  const loadAttendance = async () => {
+    const bad = attendanceRangeError(attFrom.value, attTo.value);
+    attError(bad);
+    if (bad) return;
+    attBox.className = 'note';
+    attBox.textContent = 'Memuat report…';
+    try {
+      renderAttendance(await api('GET', `/api/admin/attendance?from=${attFrom.value}&to=${attTo.value}`));
+    } catch (e) {
+      attBox.className = 'note';
+      attBox.textContent = `Gagal memuat report kehadiran: ${e.message}`;
+    }
+  };
+  const downloadAttendance = async (format) => {
+    const bad = attendanceRangeError(attFrom.value, attTo.value);
+    attError(bad);
+    if (bad) return;
+    try {
+      const res = await fetch(
+        `/api/admin/attendance?from=${attFrom.value}&to=${attTo.value}&format=${format}&unduh=1`,
+        { credentials: 'same-origin' });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        throw new Error((data && data.error) || `Gagal mengunduh (${res.status})`);
+      }
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = h('a', { href: url, download: `kehadiran-${attFrom.value}-sd-${attTo.value}.${format}` });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      toast(`Report kehadiran ${format.toUpperCase()} diunduh.`);
+    } catch (e) {
+      attError(e.message);
+    }
+  };
+  loadAttendance();
   // ---- Nama ruang ----
   const nameInput = h('input', { type: 'text', value: spaceName, maxlength: String(SPACE_NAME_MAX), autocomplete: 'off', 'aria-label': 'Nama ruang' });
   const nameMsg = h('div');
@@ -153,7 +247,17 @@ export function openAdmin({ world, claims, locks = [], onRelease, onUnlock, toas
     : [h('tr', {}, h('td', { colspan: '4', class: 'note' }, 'Belum ada meja yang di-claim.'))];
   const modal = h('div', { class: 'modal' },
     h('h2', {}, '🛠️ Pengaturan admin'),
-    h('h3', { style: { margin: '8px 0 4px', fontSize: '15px' } }, 'Nama ruang'),
+    h('h3', { style: { margin: '8px 0 4px', fontSize: '15px' } }, '📋 Report kehadiran harian'),
+    h('p', { class: 'sub' }, 'Per akun per hari (Asia/Jakarta): total durasi terhubung di ruang sejak masuk setelah login sampai terputus/logout, jam masuk pertama, jam keluar terakhir, dan detail tiap sesi. Sesi melewati tengah malam dipecah per hari; sesi yang masih berjalan dihitung sampai report dibuat.'),
+    h('div', { class: 'admin-grid att-range' },
+      h('label', { class: 'field' }, h('span', {}, 'Dari tanggal'), attFrom),
+      h('label', { class: 'field' }, h('span', {}, 'Sampai tanggal'), attTo),
+      h('button', { class: 'btn', onclick: () => loadAttendance() }, 'Tampilkan'),
+      h('button', { class: 'btn ghost', onclick: () => downloadAttendance('csv') }, '⬇ Unduh CSV'),
+      h('button', { class: 'btn ghost', onclick: () => downloadAttendance('json') }, '⬇ Unduh JSON')),
+    attMsg,
+    attBox,
+    h('h3', { style: { margin: '20px 0 4px', fontSize: '15px' } }, 'Nama ruang'),
     h('div', { class: 'admin-grid admin-name' },
       h('label', { class: 'field' }, h('span', {}, `Tampil di judul tab, layar masuk, header, sambutan, toa, dan nama file rekaman (maks ${SPACE_NAME_MAX} karakter)`), nameInput),
       h('button', { class: 'btn', onclick: () => saveName() }, 'Simpan nama')),

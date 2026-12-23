@@ -77,6 +77,40 @@ impl Api {
         (status, json, set_cookie)
     }
 
+    /// Seperti `call`, tetapi mengembalikan header + badan mentah (CSV).
+    async fn call_raw(
+        &self,
+        path: &str,
+        cookie: Option<&str>,
+    ) -> (StatusCode, Option<String>, Option<String>, String) {
+        let mut req = Request::builder().method("GET").uri(path);
+        if let Some(c) = cookie {
+            req = req.header(header::COOKIE, c);
+        }
+        let res = self
+            .app
+            .clone()
+            .oneshot(req.body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = res.status();
+        let ctype = res
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .map(|v| v.to_str().unwrap().to_string());
+        let cdisp = res
+            .headers()
+            .get(header::CONTENT_DISPOSITION)
+            .map(|v| v.to_str().unwrap().to_string());
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        (
+            status,
+            ctype,
+            cdisp,
+            String::from_utf8_lossy(&bytes).into_owned(),
+        )
+    }
+
     /// Daftar tanpa verifikasi: akun pending.
     async fn register_pending(&self, user: &str) -> (StatusCode, Value, Option<String>) {
         self.call(
@@ -1100,4 +1134,123 @@ async fn email_domain_whitelist_gates_register_and_login() {
         .await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(b["need_otp"], true);
+}
+
+#[tokio::test]
+async fn admin_attendance_report_json_csv_and_admin_only() {
+    use gather_rust::attendance::{day_start_ts, jakarta_day, parse_date};
+    let api = Api::new();
+    let (_, _, admin) = api.register("bos").await;
+    let admin = admin.unwrap();
+    let (_, member_body, member) = api.register("anggota").await;
+    let member = member.unwrap();
+    let member_id = member_body["user"]["id"].as_i64().unwrap();
+
+    // Sesi anggota melewati tengah malam Jakarta: 22 Des 22:00 -> 23 Des 01:30.
+    let start = day_start_ts(parse_date("2026-12-22").unwrap()) + 22 * 3600;
+    let sid = api
+        .state
+        .db
+        .start_presence_session_at(member_id, start)
+        .unwrap();
+    api.state
+        .db
+        .end_presence_session_at(sid, start + 3 * 3600 + 1800, "disconnect")
+        .unwrap();
+    // Sesi kedua hari yang sama: 08:00-12:00 logout.
+    let start2 = day_start_ts(parse_date("2026-12-23").unwrap()) + 8 * 3600;
+    let sid2 = api
+        .state
+        .db
+        .start_presence_session_at(member_id, start2)
+        .unwrap();
+    api.state
+        .db
+        .end_presence_session_at(sid2, start2 + 4 * 3600, "logout")
+        .unwrap();
+
+    let path = "/api/admin/attendance?from=2026-12-22&to=2026-12-23";
+    // Belum masuk 401, bukan admin 403 (ditegakkan server).
+    let (s, _, _) = api.call("GET", path, None, None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (s, _, _) = api.call("GET", path, Some(&member), None).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "report kehadiran khusus admin");
+    let (s, _, _, _) = api
+        .call_raw(&format!("{path}&format=csv"), Some(&member))
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "CSV juga khusus admin");
+
+    // Admin: JSON terpecah per hari dengan total yang benar.
+    let (s, b, _) = api.call("GET", path, Some(&admin), None).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["timezone"], "Asia/Jakarta");
+    let days = b["days"].as_array().unwrap();
+    assert_eq!(days.len(), 2, "{b}");
+    assert_eq!(days[0]["date"], "2026-12-22");
+    assert_eq!(days[0]["username"], "anggota");
+    assert_eq!(days[0]["first_start"], "22:00:00");
+    assert_eq!(days[0]["last_end"], "24:00:00");
+    assert_eq!(days[0]["total_seconds"], 7200);
+    assert_eq!(days[1]["date"], "2026-12-23");
+    assert_eq!(days[1]["first_start"], "00:00:00");
+    assert_eq!(days[1]["last_end"], "12:00:00");
+    assert_eq!(days[1]["total_seconds"], 5400 + 4 * 3600);
+    assert_eq!(days[1]["session_count"], 2);
+    assert_eq!(days[1]["sessions"][1]["end_reason"], "keluar (logout)");
+
+    // CSV unduhan: header, nama file, isi.
+    let (s, ctype, cdisp, body) = api
+        .call_raw(&format!("{path}&format=csv"), Some(&admin))
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(ctype.unwrap().starts_with("text/csv"));
+    assert!(
+        cdisp
+            .unwrap()
+            .contains("kehadiran-2026-12-22-sd-2026-12-23.csv")
+    );
+    assert!(
+        body.contains("tanggal,username,nama,masuk_pertama"),
+        "{body}"
+    );
+    assert!(
+        body.contains("2026-12-23,anggota,ANGGOTA,00:00:00,12:00:00,19800"),
+        "{body}"
+    );
+
+    // Tanggal/format tidak valid ditolak jelas.
+    for bad in [
+        "/api/admin/attendance?from=2026-02-30&to=2026-12-23",
+        "/api/admin/attendance?from=2026-12-23&to=2026-12-22",
+        "/api/admin/attendance?from=2020-01-01&to=2026-12-23",
+        "/api/admin/attendance?format=xlsx",
+    ] {
+        let (s, _, _) = api.call("GET", bad, Some(&admin), None).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{bad}");
+    }
+
+    // Sesi yang masih berjalan ditandai berjalan pada report hari ini.
+    let now = gather_rust::db::now_secs();
+    api.state
+        .db
+        .start_presence_session_at(member_id, now - 1800)
+        .unwrap();
+    let today = gather_rust::attendance::format_date(jakarta_day(now));
+    let (s, b, _) = api
+        .call(
+            "GET",
+            &format!("/api/admin/attendance?from={today}&to={today}"),
+            Some(&admin),
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    let row = b["days"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|d| d["username"] == "anggota")
+        .expect("baris anggota hari ini");
+    assert_eq!(row["running"], true);
+    assert!(row["total_seconds"].as_i64().unwrap() >= 1800);
 }
