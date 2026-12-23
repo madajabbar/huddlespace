@@ -10,12 +10,13 @@ use std::{
 
 use axum::{
     Json, Router,
-    body::Bytes,
+    body::{Body, Bytes},
     extract::{
-        ConnectInfo, FromRequestParts, Path, Query, State, WebSocketUpgrade,
+        ConnectInfo, FromRequestParts, Path, Query, Request, State, WebSocketUpgrade,
         ws::{Message, WebSocket},
     },
     http::{HeaderMap, HeaderValue, StatusCode, header, request::Parts},
+    middleware::{self, Next},
     response::{IntoResponse, Response},
     routing::{get, post, put},
 };
@@ -138,8 +139,23 @@ impl AppState {
 pub fn router(state: AppState) -> Router {
     let static_dir = state.config.static_dir.clone();
     let index = static_dir.join("index.html");
+    // Penanda versi build untuk auto-refresh klien (lihat build_version).
+    let build = build_version(&index);
+    let build_api = build.clone();
     let api = Router::new()
         .route("/api/health", get(|| async { Json(json!({ "ok": true })) }))
+        .route(
+            "/api/version",
+            get(move || {
+                let v = build_api.clone();
+                async move {
+                    (
+                        [(header::CACHE_CONTROL, "no-store")],
+                        Json(json!({ "version": v })),
+                    )
+                }
+            }),
+        )
         .route("/api/config", get(public_config))
         .route("/api/register", post(register))
         .route("/api/register/verify", post(register_verify))
@@ -207,6 +223,7 @@ pub fn router(state: AppState) -> Router {
         })
     };
     api.merge(statics)
+        .layer(middleware::from_fn_with_state(build, cache_and_version))
         .layer(SetResponseHeaderLayer::overriding(
             header::X_CONTENT_TYPE_OPTIONS,
             HeaderValue::from_static("nosniff"),
@@ -216,6 +233,82 @@ pub fn router(state: AppState) -> Router {
             HeaderValue::from_static("no-referrer"),
         ))
         .with_state(state)
+}
+
+/// Penanda versi build: hash isi `index.html` (berubah bila aset frontend
+/// ber-hash berubah) + sidik binary server (ukuran + waktu ubah berkas exe,
+/// berubah tiap rebuild Docker walau frontend sama). Restart tanpa rebuild
+/// menghasilkan versi yang sama, jadi klien tidak memuat ulang sia-sia.
+fn build_version(index: &std::path::Path) -> String {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    if let Ok(bytes) = std::fs::read(index) {
+        h.update(&bytes);
+    }
+    if let Ok(exe) = std::env::current_exe()
+        && let Ok(md) = std::fs::metadata(&exe)
+    {
+        h.update(md.len().to_le_bytes());
+        if let Ok(t) = md.modified()
+            && let Ok(d) = t.duration_since(std::time::UNIX_EPOCH)
+        {
+            h.update(d.as_secs().to_le_bytes());
+            h.update(d.subsec_nanos().to_le_bytes());
+        }
+    }
+    hex::encode(&h.finalize()[..8])
+}
+
+/// Header cache + suntik penanda versi ke HTML:
+/// - `/assets/*` (nama berkas ber-hash Vite): cache panjang immutable.
+/// - HTML (`index.html` + fallback SPA): `no-cache` supaya selalu
+///   revalidasi, dan disuntik `<meta name="gr-build">` berisi versi build
+///   yang dimuat klien; klien membandingkannya dengan `/api/version`.
+async fn cache_and_version(State(build): State<String>, req: Request, next: Next) -> Response {
+    let path = req.uri().path().to_string();
+    let res = next.run(req).await;
+    if path.starts_with("/assets/") {
+        let mut res = res;
+        res.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("public, max-age=31536000, immutable"),
+        );
+        return res;
+    }
+    let is_html = res
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("text/html"));
+    if !is_html {
+        return res;
+    }
+    let (mut parts, body) = res.into_parts();
+    parts
+        .headers
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    if parts.status != StatusCode::OK {
+        return Response::from_parts(parts, body);
+    }
+    let Ok(bytes) = axum::body::to_bytes(body, 1024 * 1024).await else {
+        return Response::from_parts(parts, Body::empty());
+    };
+    let html = String::from_utf8_lossy(&bytes);
+    let injected = if html.contains("name=\"gr-build\"") {
+        html.into_owned()
+    } else if let Some(pos) = html.find("</head>") {
+        format!(
+            "{}<meta name=\"gr-build\" content=\"{build}\" />{}",
+            &html[..pos],
+            &html[pos..]
+        )
+    } else {
+        html.into_owned()
+    };
+    // Badan berubah karena suntikan: panjang & ETag lama tidak berlaku lagi.
+    parts.headers.remove(header::CONTENT_LENGTH);
+    parts.headers.remove(header::ETAG);
+    Response::from_parts(parts, Body::from(injected))
 }
 
 // ---------- helper ----------

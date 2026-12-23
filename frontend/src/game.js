@@ -8,6 +8,7 @@ import * as THREE from 'three';
 import { KIND_LABEL } from './util.js';
 import { api } from './api.js';
 import { Net } from './net.js';
+import { setVersionBusyCheck, checkVersionNow } from './version.js';
 import { Controls } from './controls.js';
 import { moveWithCollision, blockedAt, NavGrid, inRect } from './collision.js';
 import { Office } from './scene/office.js';
@@ -129,6 +130,11 @@ export class Game {
     this.lastUiKey = '';
 
     this.buildDom(root);
+    // Auto-refresh versi baru ditunda selama merekam / berbagi layar.
+    setVersionBusyCheck(
+      () => !!this.recorder || !!this.media?.screen,
+      (text, actions) => this.hud.toast(text, { timeout: 0, actions }),
+    );
     this.buildScene();
     this.net = new Net((m) => this.onMessage(m), (s) => this.onNetState(s));
     this.media = new MediaMesh({
@@ -550,6 +556,7 @@ export class Game {
   onNetState(s) {
     if (s === 'open') {
       this.hud.clearOverlay();
+      checkVersionNow(); // server mungkin baru di-deploy saat koneksi putus
       if (this.wasDisconnected) this.hud.toast('Tersambung kembali.');
       this.wasDisconnected = false;
     } else if (s === 'closed') {

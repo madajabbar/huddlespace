@@ -1254,3 +1254,59 @@ async fn admin_attendance_report_json_csv_and_admin_only() {
     assert_eq!(row["running"], true);
     assert!(row["total_seconds"].as_i64().unwrap() >= 1800);
 }
+
+#[tokio::test]
+async fn version_endpoint_matches_injected_meta_and_cache_headers() {
+    // Frontend contoh: index.html + satu aset ber-hash.
+    let dir = tempfile::tempdir().unwrap();
+    let static_dir = dir.path().join("static");
+    std::fs::create_dir_all(static_dir.join("assets")).unwrap();
+    std::fs::write(
+        static_dir.join("index.html"),
+        "<!DOCTYPE html><html><head><title>HuddleSpace</title></head>\
+         <body><script src=\"/assets/index-abc123.js\"></script></body></html>",
+    )
+    .unwrap();
+    std::fs::write(static_dir.join("assets/index-abc123.js"), "console.log(1)").unwrap();
+    let mut config = Config::for_tests(dir.path().to_path_buf());
+    config.static_dir = static_dir;
+    let app = router(AppState::new(config).unwrap());
+
+    let mut results = Vec::new();
+    for path in ["/", "/assets/index-abc123.js", "/api/version"] {
+        let res = app
+            .clone()
+            .oneshot(Request::builder().uri(path).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let status = res.status();
+        let cache = res
+            .headers()
+            .get(header::CACHE_CONTROL)
+            .map(|v| v.to_str().unwrap().to_string());
+        let bytes = res.into_body().collect().await.unwrap().to_bytes();
+        results.push((status, cache, String::from_utf8_lossy(&bytes).into_owned()));
+    }
+
+    // index.html: tidak di-cache agresif + meta versi tersuntik.
+    assert_eq!(results[0].0, StatusCode::OK);
+    assert_eq!(results[0].1.as_deref(), Some("no-cache"));
+    let meta = results[0]
+        .2
+        .split("name=\"gr-build\" content=\"")
+        .nth(1)
+        .and_then(|s| s.split('"').next())
+        .expect("meta gr-build tersuntik di index.html");
+    assert!(!meta.is_empty());
+    // Aset ber-hash: cache panjang immutable.
+    assert_eq!(results[1].0, StatusCode::OK);
+    assert_eq!(
+        results[1].1.as_deref(),
+        Some("public, max-age=31536000, immutable")
+    );
+    // Endpoint versi: no-store, dan sama dengan meta yang dimuat klien.
+    assert_eq!(results[2].0, StatusCode::OK);
+    assert_eq!(results[2].1.as_deref(), Some("no-store"));
+    let api: Value = serde_json::from_str(&results[2].2).unwrap();
+    assert_eq!(api["version"], meta);
+}

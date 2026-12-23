@@ -5,8 +5,12 @@ import { h } from './util.js';
 import { Game } from './game.js';
 import { PRODUCT_NAME, setSpaceName } from './brand.js';
 import { showLanding } from './ui/landing.js';
+import { startVersionWatch } from './version.js';
 
 const root = document.getElementById('root');
+
+// Tab lama memuat ulang sendiri setelah server di-deploy versi baru.
+startVersionWatch();
 
 async function boot() {
   try {

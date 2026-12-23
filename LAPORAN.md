@@ -1595,3 +1595,64 @@ Berdasarkan arsitektur saat ini:
   🎙️ namanya muncul), klik lagi untuk membuka; klik **⌨️ Sembunyikan**
   di kiri bawah, lalu **⌨️ Tombol gerak** untuk memunculkan panel WASD
   lagi; muat ulang halaman — kedua pilihan harus bertahan.
+
+## 23 Des 2026 — auto-refresh versi baru setelah deploy
+
+Permintaan Mada 13:33 WIB: setelah `docker compose` rebuild di server,
+web yang sedang terbuka harus otomatis hard refresh, tanpa Ctrl+Shift+R
+manual.
+
+### Cara kerja
+
+- Server menghitung penanda versi build: hash isi `index.html` (berubah
+  bila aset frontend ber-hash berubah) + sidik binary server (ukuran +
+  waktu ubah berkas exe, berubah tiap rebuild Docker walau frontend sama).
+  Restart tanpa rebuild menghasilkan versi yang sama, jadi tidak ada
+  reload sia-sia.
+- Penanda disajikan di `GET /api/version` (`Cache-Control: no-store`) dan
+  disuntik ke HTML sebagai `<meta name="gr-build">`, jadi klien tahu persis
+  versi yang dia muat.
+- Klien (`frontend/src/version.js`, jalan sejak halaman dibuka termasuk
+  landing/login) membandingkan versi tiap 15 detik, saat tab kembali
+  terlihat, saat browser online lagi, dan saat WebSocket tersambung
+  kembali. Bila beda: pemberitahuan "Versi baru tersedia, memuat ulang…"
+  lalu reload sekali. Anti-loop: versi yang sudah di-reload dicatat di
+  `sessionStorage` (`gr-reloaded-version`) dan tidak di-reload lagi.
+- Sedang merekam / berbagi layar: reload **ditunda** sampai selesai,
+  dengan toast pilihan "Muat ulang sekarang (rekaman/berbagi berhenti)".
+- Cache: HTML `no-cache` (selalu revalidasi), `/assets/*` ber-hash
+  `public, max-age=31536000, immutable`.
+
+Catatan: tab yang menjalankan kode lama (sebelum fitur ini) belum punya
+pemeriksa versi, jadi deploy fitur ini sendiri masih perlu satu kali
+refresh manual; deploy berikutnya dan seterusnya otomatis.
+
+### Verifikasi
+
+- `cargo test`: **142 unit + 18 integrasi HTTP lolos** (baru: 1 tes
+  endpoint versi = meta tersuntik + header cache index/aset/versi).
+- `cargo clippy --all-targets -- -D warnings` bersih, `cargo fmt`
+  dijalankan, `npm run build` lolos.
+- `node frontend/scripts/version-check.mjs` lolos: versi sama tidak
+  reload; versi baru saat sibuk hanya prompt sekali dan ditunda; setelah
+  sibuk selesai reload sekali; versi yang sudah pernah di-reload tidak
+  di-reload lagi (anti-loop).
+- Smoke server lokal data sementara (port 8799): `/` membawa meta
+  `gr-build` yang sama dengan `/api/version`, header cache sesuai di atas,
+  dan versi berubah setelah simulasi deploy (index diubah + server
+  restart).
+- **Belum terverifikasi di browser sungguhan**: tab lama memuat ulang
+  sendiri setelah rebuild Docker di server kantor, dan toast tunda saat
+  record/share sungguhan.
+
+### Cara membuktikan setelah deploy
+
+1. Buka HuddleSpace di browser, biarkan tab terbuka (login atau landing).
+2. Di server: `git pull` lalu rebuild + restart container seperti biasa
+   (`docker compose up -d --build`).
+3. Tunggu maksimal ±15 detik setelah server hidup lagi: tab lama
+   menampilkan "Versi baru tersedia, memuat ulang…" lalu memuat ulang
+   sendiri ke versi baru, tanpa Ctrl+Shift+R.
+4. Ulangi sambil merekam/berbagi layar: muncul toast tunda; reload baru
+   terjadi setelah rekaman/berbagi selesai (atau klik "Muat ulang
+   sekarang").
