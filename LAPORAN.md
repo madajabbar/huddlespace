@@ -1441,3 +1441,157 @@ suara, `4ec28d2` setting perangkat.
   **🔓 Lepas** untuk bisa menyeret lagi. Untuk record: bagikan layar
   1080p, tekan Record ±1 menit, berhenti & simpan, lalu cek properti
   file WebM (1920×1080, ±30 fps, ukuran ±60 MB).
+
+## 23 Des 2026 — report kehadiran harian, panel bisa diciutkan, jawaban kapasitas
+
+Permintaan Mada 23 Des 2026 12:00 WIB (empat hal). Commit:
+`09925fa` (report kehadiran) dan `a396479` (panel diciutkan), ditambah
+commit dokumentasi ini. Constraint kamera getUserMedia tidak disentuh
+(tetap ideal 640×360, frameRate ideal 20 maks 30, tanpa
+applyConstraints/exposure); tidak ada data produksi dihapus; tanpa browser
+automation.
+
+### 1. Report kehadiran harian (khusus admin)
+
+- **Sumber data baru**: tabel `presence_sessions` (migrasi aditif 6, backup
+  DB otomatis sebelum migrasi seperti biasa). Satu baris per sesi
+  terhubung di ruang: dicatat saat WebSocket berhasil masuk (setelah
+  login), berakhir saat koneksi terputus (`disconnect`), pengguna logout
+  (`logout`), atau akun dibuka di tab/perangkat lain (`replaced`). Baris
+  tidak pernah dihapus; selesai hanya mengisi `ended_at` + `end_reason`,
+  dan alasan pertama tidak ditimpa panggilan berikutnya.
+- **Jujur soal definisi**: durasi yang dihitung adalah durasi *terhubung
+  di ruang*, bukan sejak tombol login ditekan. Login lalu menutup tab
+  sebelum masuk ruang tidak terhitung; sebaliknya sesi cookie yang masih
+  berlaku dan langsung masuk ruang tetap terhitung. Ini pilihan sadar
+  supaya angka kehadiran tidak menggelembung oleh cookie yang masih hidup.
+- **Server mati mendadak**: sesi yang tertinggal terbuka ditutup saat
+  server start berikutnya di tanda terakhirnya (`last_seen_at`,
+  diperbarui tiap 60 detik selama koneksi hidup, alasan
+  `server_restart`), bukan di waktu restart — meleset maksimal ±60 detik,
+  tidak menggelembung selama server mati.
+- **Report**: `GET /api/admin/attendance?from=YYYY-MM-DD&to=YYYY-MM-DD`
+  (+`&format=csv` untuk unduhan, `&format=json&unduh=1` untuk JSON
+  unduhan). Khusus admin ditegakkan server (belum masuk 401, bukan admin
+  403, termasuk untuk CSV). Per akun per hari Asia/Jakarta: total durasi
+  (gabungan interval, sesi tumpang tindih tidak dobel), jam masuk
+  pertama, jam keluar terakhir, jumlah sesi, tanda *sedang berjalan*, dan
+  detail tiap sesi (mulai–selesai, durasi, alasan berakhir). Sesi
+  melewati tengah malam dipecah per hari (potongan ditandai
+  *[lanjutan hari sebelumnya]* / *[lanjut hari berikutnya]*, ujung hari
+  ditulis 24:00:00). Rentang maksimal 366 hari; tanggal tidak valid
+  ditolak 400 dengan pesan jelas. CSV diawali BOM UTF-8 (Excel membaca
+  nama dengan benar) dan sel yang diawali `= + - @` dinetralkan dari
+  formula injection.
+- **Cara memakai**: masuk sebagai admin → toolbar **🛠️ Admin** → bagian
+  paling atas **📋 Report kehadiran harian** → pilih *Dari tanggal* dan
+  *Sampai tanggal* (bawaan 7 hari terakhir) → **Tampilkan** untuk tabel
+  ringkas, atau **⬇ Unduh CSV** / **⬇ Unduh JSON**. Catatan penting
+  untuk pembaca report: pencatatan baru dimulai sejak fitur ini
+  terpasang di server kantor; hari-hari sebelum itu akan kosong dan itu
+  **bukan** berarti tidak hadir.
+
+### 2. Panel mic/kamera bisa diciutkan
+
+Strip peserta di atas layar sekarang punya tombol **👥 Sembunyikan
+peserta** / **👥 Tampilkan peserta**. Keadaan tersimpan per pengguna di
+localStorage (`hs_media_strip_collapsed_<id>`), jadi pilihan tiap akun di
+browser yang sama tidak saling menimpa. Saat strip tertutup, indikator
+kecil **🎙️ Nama** tetap muncul selama ada yang bicara (termasuk diri
+sendiri) dan hilang saat semua diam. Audio/video tidak terpengaruh —
+yang diciutkan hanya tampilannya.
+
+### 3. Panel WASD kiri bawah bisa disembunyikan
+
+Tombol kecil **⌨️ Sembunyikan** di atas panel WASD + petunjuk gerak;
+saat tersembunyi tombol yang sama berbunyi **⌨️ Tombol gerak** untuk
+memunculkan lagi. Keadaan tersimpan per pengguna
+(`hs_keys_hidden_<id>`). Joystick tetap tampil (dibutuhkan di layar
+sentuh). **Sembunyi otomatis**: sekali saja, setelah pengguna terbukti
+mahir — total ±90 detik bergerak dengan WASD/panah, terakumulasi antar
+sesi — panel disembunyikan sendiri disertai toast yang menjelaskan cara
+memunculkannya lagi. Otomatisasi ini hanya berlaku bila pengguna belum
+pernah memilih manual; pilihan manual selalu menang dan mematikan
+otomatisasinya.
+
+### 4. Kapasitas — jawaban jujur untuk Mas Ganes (tanpa ubah kode)
+
+Berdasarkan arsitektur saat ini:
+
+- **Tidak ada batas keras jumlah akun online di kode.** Tidak ada angka
+  maksimum koneksi/pemain yang dipasang; yang membatasi adalah sumber
+  daya mesin dan, jauh lebih dulu, topologi media di bawah.
+- **Servernya ringan.** Server hanya mengurus presence, posisi, chat,
+  dan sinyal WebRTC — suara/video mengalir langsung antar browser
+  (mesh), tidak lewat server. Terukur di laptop Mada (build debug,
+  server smoke data sementara, 23 Des 2026): RAM proses ±12 MB saat
+  idle, ±20 MB dengan 25 akun terhubung WebSocket bersamaan sambil
+  bergerak (25/25 berhasil masuk, ±13 ribu pesan diterima bot, health
+  tetap 200), puncak ±39 MB selama registrasi massal berurutan (hash
+  password argon2 memang sengaja berat). Build release/Docker di server
+  kantor diperkirakan sekelas ini atau lebih ringan; CPU belum diukur
+  khusus.
+- **Batas sebenarnya adalah mesh per space.** Dalam satu space, tiap
+  peserta mengirim stream-nya langsung ke tiap peserta lain, jadi beban
+  naik kuadratik terhadap isi ruangan: **video nyaman sekitar 8–12
+  kamera dalam satu ruangan**, **suara saja belasan sampai 20-an orang**
+  per space. **Total online tersebar di banyak space bisa puluhan
+  orang** (meja-meja personal, ruangan-ruangan kecil, area terbuka)
+  tanpa server keberatan — yang berat adalah satu ruangan besar yang
+  semua kameranya menyala, bukan jumlah penghuni kantornya. Bila nanti
+  butuh rapat besar satu ruangan (mis. 30–50 kamera), jalannya adalah
+  mengganti mesh dengan SFU; aturan space di server tidak perlu berubah.
+- **TURN**: relay ExpressTURN gratis **1.000 GB/bulan**. Relay hanya
+  dipakai bila koneksi langsung antar dua browser gagal (NAT/firewall
+  ketat); di jaringan kantor yang sama umumnya langsung. Kuota ini
+  perlu dipantau bila banyak peserta dari luar jaringan — di situlah
+  batas biayanya, bukan di server HuddleSpace.
+- **Belum ada load test sungguhan.** Angka 25 koneksi di atas adalah uji
+  ringan satu mesin tanpa media WebRTC sungguhan, bukan bukti untuk
+  ratusan pengguna. Belum diuji: puluhan browser sungguhan bersamaan,
+  jaringan kantor + tunnel di bawah beban, dan relay TURN massal.
+  Sebelum rollout besar, lakukan uji bertahap (mis. 20 → 40 → 80 akun
+  sungguhan tersebar) sambil memantau CPU/RAM server dan kuota TURN.
+- **Satu batas operasional yang perlu dicek sebelum onboarding massal**
+  (ditemukan saat uji di atas): verifikasi kode OTP dibatasi 30 kali
+  per 10 menit per IP. Di belakang tunnel/proxy tanpa
+  `GR_TRUST_PROXY=1`, semua pengguna tampak berasal dari satu IP yang
+  sama, sehingga login/daftar bersamaan dalam jumlah besar bisa antre
+  kena 429. Ini bukan batas kapasitas ruang, tetapi harus dipastikan
+  konfigurasinya sebelum mengundang banyak orang sekaligus.
+
+### Verifikasi
+
+- `cargo test`: **142 unit + 17 integrasi HTTP lolos** (baru: 6 tes
+  report di `attendance.rs` — tanggal mustahil ditolak, batas hari
+  Jakarta, sesi lintas tengah malam terpecah, tumpang tindih tidak
+  dobel, sesi berjalan, CSV aman; 1 tes DB siklus sesi + tutup sesi
+  basi; 1 tes integrasi endpoint report JSON/CSV + 401/403/400).
+- `cargo clippy --all-targets -- -D warnings` bersih, `cargo fmt`
+  dijalankan, `npm run build` lolos.
+- Smoke server lokal data sementara (port 8799, bukan data produksi):
+  `ui-check` lolos penuh pada jalan kedua (jalan pertama di DB segar
+  gagal 2 cek non-admin karena akun uji pertama menjadi admin — pola
+  lama yang sama seperti catatan sebelumnya; cek baru strip
+  diciutkan/indikator bicara/report admin lolos), `game-check` lolos
+  penuh termasuk cek baru panel WASD. Satu assert game-check yang basi
+  diperbaiki sekalian (badge record sekarang "REC mm:ss" sejak wording
+  21 Des, tes masih mengharapkan teks lama "kamu merekam" — bukan
+  regresi dari perubahan ini).
+- Uji ringan 25 koneksi WebSocket bersamaan seperti di bagian kapasitas.
+- **Belum terverifikasi di browser sungguhan**: tampilan tabel report
+  dan unduhan CSV/JSON dari panel admin (termasuk dibuka di Excel),
+  rasa ciutkan strip peserta saat kamera sungguhan menyala, indikator
+  bicara dengan mic asli, sembunyi otomatis panel WASD setelah ±90
+  detik bergerak, dan report untuk sesi sungguhan lintas tengah malam
+  di server kantor. Itu perlu dicoba Mada setelah deploy (`git pull` +
+  rebuild Docker di server kantor; migrasi 6 berjalan otomatis dengan
+  backup DB lebih dulu).
+- Cara mencoba: login admin → **🛠️ Admin** → report kehadiran tampil
+  untuk 7 hari terakhir → ubah tanggal → **Tampilkan** → **⬇ Unduh
+  CSV**; minta satu akun non-admin membuka
+  `/api/admin/attendance` langsung (harus 403). Di ruang bersama orang
+  lain: klik **👥 Sembunyikan peserta**, minta dia bicara (indikator
+  🎙️ namanya muncul), klik lagi untuk membuka; klik **⌨️ Sembunyikan**
+  di kiri bawah, lalu **⌨️ Tombol gerak** untuk memunculkan panel WASD
+  lagi; muat ulang halaman — kedua pilihan harus bertahan.
