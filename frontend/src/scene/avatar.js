@@ -85,6 +85,7 @@ export class Avatar {
     this.seatH = 0.46;
     this.pedal = 0;
     this.gest = null;
+    this.emoteState = null; // { emoji, t0 } untuk pose model 3D
     this.confetti = [];
     this.flags = {};
     this.photoUrl = null;
@@ -587,6 +588,7 @@ export class Avatar {
   }
 
   emote(emoji) {
+    this.emoteState = { emoji, t0: performance.now() / 1000 };
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: emojiTexture(emoji), transparent: true, depthTest: false }));
     sp.scale.set(0.6, 0.6, 1);
     sp.position.set((Math.random() - 0.5) * 0.3, 2.3, 0);
@@ -708,9 +710,40 @@ export class Avatar {
     }
 
     if (this.modelCtl && this.modelHolder) {
-      this.modelCtl.update(dt, moving ? s : 0);
-      this.modelHolder.position.y = B.position.y;
-      this.modelHolder.rotation.set(B.rotation.x, B.rotation.y, B.rotation.z);
+      const gest = this.gest && now - this.gest.t0 < this.gest.dur
+        ? { kind: this.gest.kind, t: now - this.gest.t0, dur: this.gest.dur }
+        : null;
+      const jump = this.jumpState && now - this.jumpState.t0 < this.jumpState.dur
+        ? {
+          n: this.jumpState.n, t: now - this.jumpState.t0,
+          dur: this.jumpState.dur, y: this.jumpHeightAt(now),
+        }
+        : null;
+      const emote = this.emoteState && now - this.emoteState.t0 < 2.2
+        ? { emoji: this.emoteState.emoji, t: now - this.emoteState.t0, dur: 2.2 }
+        : null;
+      this.modelCtl.update(dt, moving ? s : 0, {
+        now,
+        pose: this.pose,
+        seatH: this.seatH,
+        pedal: this.pedal,
+        dancing: this.dancing,
+        wave: now < this.waveUntil && this.pose !== 'bike' && this.pose !== 'car'
+          ? { t: 2.2 - (this.waveUntil - now), dur: 2.2 }
+          : null,
+        gesture: gest,
+        jump,
+        emote,
+        boxing: this.boxing
+          ? {
+            blocking: !!this.boxing.blocking,
+            ko: !!this.boxing.ko,
+            punchT: now - this.punchT,
+            punchArm: this.punchArm ?? 1,
+            hitT: now - this.hitT,
+          }
+          : null,
+      });
     }
     if (this.gest) this.applyGesture(now, lift);
     if (this.boxing) this.applyBoxing(now);

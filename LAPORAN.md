@@ -2013,3 +2013,54 @@ whitelist domain email admin tetap berlaku.
 - Deploy: isi `.env` server, lalu `docker compose up -d --build` (tanpa
   `-v`; volume data tetap). Migrasi 7 aditif berjalan otomatis saat start
   dengan backup database sebelum migrasi seperti migrasi sebelumnya.
+
+## Avatar 3D mengikuti aksi chibi (24 Des 2026)
+
+Laporan Mada: avatar model 3D (GLB/VRM) sudah bisa jalan, tetapi loncat,
+backflip, selebrasi, lambai, joget, emote, dan duduk tidak bergerak.
+Akar masalah: `Avatar.update` menyalin posisi/rotasi badan chibi ke
+`modelHolder` sebelum gesture/boxing/loncat diterapkan, dan
+`modelCtl.update` hanya menerima kecepatan, jadi keadaan aksi tidak
+pernah sampai ke model.
+
+Perbaikan: keadaan aksi yang sama dengan chibi (pose duduk/sepeda/mobil,
+joget, lambai 2,2 dtk, gerakan menu Q dengan `GESTURE_DUR` yang sama,
+loncat/double jump dengan ketinggian sebenarnya, emote emoji 2,2 dtk,
+boxing termasuk pukulan 0,28 dtk/tangkisan/kena/KO) diteruskan sebagai
+deskriptor ke `modelAvatar.js`. Di sana:
+
+- Klip aksi bawaan model dicari dari nama umum (jump/doubleJump,
+  backflip/flip/salto, wave/hello, dance/joget, celebrate/cheer,
+  thumbsUp, clap, salute, sitting, punch, block/guard, boxing/fight,
+  emote) dan diprioritaskan atas pose prosedural; klip diskalakan ke
+  durasi aksi chibi yang sama. Klip aksi tidak lagi dicuri pemetaan
+  idle/walk/run (mis. "Joget" bukan jog, "Jump" tunggal bukan idle).
+- Tanpa klip aksi, rig humanoid diberi pose prosedural per aksi: kaki
+  menekuk + lengan naik saat loncat (double jump lengan V ke atas),
+  meringkuk saat backflip, lengan kanan melambai, joget lengan
+  bergantian, pose terbaca untuk jempol/tepuk tangan/hormat/selebrasi
+  dan 10 emote emoji menu Q, duduk paha mendatar + betis turun +
+  pinggul turun ke dudukan, kuda-kuda/pukulan/tangkisan boxing.
+  Sesudah aksi selesai pose kembali mulus ke idle/jalan.
+- Transform badan utuh berlaku untuk semua model, termasuk tanpa
+  tulang: terangkat setinggi loncat sebenarnya, berputar penuh ke
+  belakang sekali saat backflip (mengelilingi tengah badan, sama
+  seperti chibi), lompat kecil selebrasi, goyangan joget, penurunan
+  pinggul duduk, terbaring saat KO. Bila klip backflip diputar,
+  putaran badan utuh dilewati supaya tidak dobel; ketinggian loncat
+  tetap diterapkan karena itu ketinggian gameplay.
+
+Verifikasi: `frontend/scripts/model-avatar-check.mjs` diperluas (tiap
+aksi mengubah pose/rotasi/ketinggian dan kembali idle, 10 emote,
+duduk, boxing, model tanpa tulang, klip aksi diprioritaskan) dan
+lolos penuh; `npm run build` lolos; smoke + `scene-check` +
+`ui-check` + `game-check` terhadap server data sementara port 8799
+lolos. Backend tidak disentuh. Belum terverifikasi visual di browser
+sungguhan dengan model GLB/VRM asli Mada: arah tekukan siku/lutut pada
+rig tertentu, tinggi pinggul duduk terhadap kursi asli, dan klip aksi
+bawaan model (root motion klip bisa berbeda dari asumsi). Bukti
+pertama Mada setelah deploy: pakai avatar 3D lalu Space (loncat),
+Space lagi (double jump), F (backflip), X (selebrasi), G (lambai),
+Z (joget), Q (gerakan + emote), duduk di kursi; model harus mengikuti
+semuanya dan kembali jalan/idle sesudahnya.
+
