@@ -1656,3 +1656,46 @@ refresh manual; deploy berikutnya dan seterusnya otomatis.
 4. Ulangi sambil merekam/berbagi layar: muncul toast tunda; reload baru
    terjadi setelah rekaman/berbagi selesai (atau klik "Muat ulang
    sekarang").
+
+## 24 Des 2026 — avatar GLB T-pose: pose prosedural untuk rig tanpa klip
+
+Screenshot Mada 13:19 WIB: avatar Moona (GLB) tampil T-pose lengan lurus
+ke samping padahal modelnya sudah ada rig. Diagnosis: rig/tulang saja
+tidak memberi animasi; pemutar lama hanya memutar klip bernama
+idle/walk/run, model tanpa klip dibiarkan di pose bind (T-pose) dengan
+goyangan badan saja.
+
+### Perbaikan (`frontend/src/scene/modelAvatar.js`)
+
+- Pemetaan klip diperluas (`classifyClips`): idle juga mengenali
+  stand/standing/breathing/wait/rest, walk juga stroll/locomotion/move,
+  run juga sprint/jog/dash. Klip bernama t-pose/a-pose/bind tidak pernah
+  dianggap animasi. Klip tunggal tanpa nama jelas tetap jadi idle.
+- Model bertulang humanoid tanpa klip untuk keadaan geraknya sekarang
+  diberi pose prosedural (`createProceduralPose`): lengan turun natural
+  di sisi badan + tekuk siku halus + napas halus saat diam; ayunan
+  lengan berlawanan kaki, lutut menekuk, dada condong sedikit saat
+  jalan/lari mengikuti kecepatan. Berlaku juga campuran: hanya punya
+  klip idle -> jalan prosedural; hanya punya klip walk -> idle prosedural.
+- Nama tulang dikenali dari pola VRM (`leftUpperArm`), Mixamo
+  (`mixamorigLeftArm`/`LeftForeArm`/`LeftUpLeg`/`LeftLeg`), VRoid
+  (`J_Bip_L_UpperArm`), dan Blender (`upper_arm.L`). Arah target diukur
+  dari arah segmen tulang dunia saat bind, jadi tidak tergantung
+  orientasi sumbu tiap rig.
+- Model tanpa tulang yang dikenali: tidak dipaksa, tampil apa adanya
+  seperti sebelumnya (goyangan badan prosedural tetap).
+
+### Verifikasi
+
+- Baru `frontend/scripts/model-avatar-check.mjs` lolos: rig sintetis
+  T-pose gaya Mixamo dan VRM tanpa klip -> idle lengan turun
+  (arah segmen y < -0,85), jalan ayunan paha/lengan rentang > 0,6 dan
+  berlawanan arah, berhenti kembali idle; model tanpa tulang fallback
+  null; pemetaan nama klip termasuk penolakan klip T-pose.
+- `npm run build` lolos. Hasil cargo/clippy/fmt dan smoke dicatat di
+  laporan sesi ini.
+- **Belum terverifikasi visual di browser sungguhan**: pose model Moona
+  asli setelah deploy (proporsi lengan turun, ayunan saat jalan, tidak
+  ada tulang terbalik pada rig aslinya). Bukti pertama: deploy, hard
+  refresh sekali, lihat avatar diam lalu jalan/lari; teman melihat dari
+  layarnya juga.
