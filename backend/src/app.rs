@@ -30,7 +30,7 @@ use tower_http::{
 };
 
 use crate::{
-    attendance,
+    attendance, attendance_xlsx,
     auth::{self, LoginLimiter, RateLimiter},
     avatar::Avatar,
     brand,
@@ -2092,9 +2092,9 @@ struct AttendanceQuery {
     from: Option<String>,
     /// Tanggal akhir inklusif "YYYY-MM-DD" (Asia/Jakarta). Bawaan: hari ini.
     to: Option<String>,
-    /// "json" (bawaan) atau "csv" (unduhan).
+    /// "json" (bawaan), "csv" atau "xlsx" (unduhan).
     format: Option<String>,
-    /// "1" = paksa unduhan (untuk JSON); CSV selalu unduhan.
+    /// "1" = paksa unduhan (untuk JSON); CSV/Excel selalu unduhan.
     unduh: Option<String>,
 }
 
@@ -2147,8 +2147,8 @@ async fn admin_attendance(
         );
     }
     let format = q.format.as_deref().unwrap_or("json");
-    if format != "json" && format != "csv" {
-        return api_error(StatusCode::BAD_REQUEST, "format harus json atau csv");
+    if format != "json" && format != "csv" && format != "xlsx" {
+        return api_error(StatusCode::BAD_REQUEST, "format harus json, csv, atau xlsx");
     }
     let rows = match state.db.presence_sessions_overlapping(
         attendance::day_start_ts(from_days),
@@ -2170,6 +2170,30 @@ async fn admin_attendance(
         res.headers_mut().insert(
             header::CONTENT_TYPE,
             HeaderValue::from_static("text/csv; charset=utf-8"),
+        );
+        if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"{filename}\"")) {
+            res.headers_mut().insert(header::CONTENT_DISPOSITION, v);
+        }
+        return res;
+    }
+    if format == "xlsx" {
+        let space_name = state.presence().hub.space_name().to_string();
+        let bytes = match attendance_xlsx::report_xlsx(&report, &space_name, now) {
+            Ok(b) => b,
+            Err(e) => {
+                tracing::error!("report Excel gagal dibuat: {e}");
+                return api_error(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "gagal membuat report Excel",
+                );
+            }
+        };
+        let mut res = bytes.into_response();
+        res.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static(
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            ),
         );
         if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"{filename}\"")) {
             res.headers_mut().insert(header::CONTENT_DISPOSITION, v);

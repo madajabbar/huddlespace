@@ -2,6 +2,7 @@
 
 pub mod app;
 pub mod attendance;
+pub mod attendance_xlsx;
 pub mod auth;
 pub mod avatar;
 pub mod brand;

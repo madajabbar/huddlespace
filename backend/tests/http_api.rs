@@ -1137,7 +1137,7 @@ async fn email_domain_whitelist_gates_register_and_login() {
 }
 
 #[tokio::test]
-async fn admin_attendance_report_json_csv_and_admin_only() {
+async fn admin_attendance_report_json_csv_xlsx_and_admin_only() {
     use gather_rust::attendance::{day_start_ts, jakarta_day, parse_date};
     let api = Api::new();
     let (_, _, admin) = api.register("bos").await;
@@ -1179,6 +1179,10 @@ async fn admin_attendance_report_json_csv_and_admin_only() {
         .call_raw(&format!("{path}&format=csv"), Some(&member))
         .await;
     assert_eq!(s, StatusCode::FORBIDDEN, "CSV juga khusus admin");
+    let (s, _, _, _) = api
+        .call_raw(&format!("{path}&format=xlsx"), Some(&member))
+        .await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "Excel juga khusus admin");
 
     // Admin: JSON terpecah per hari dengan total yang benar.
     let (s, b, _) = api.call("GET", path, Some(&admin), None).await;
@@ -1218,12 +1222,25 @@ async fn admin_attendance_report_json_csv_and_admin_only() {
         "{body}"
     );
 
+    // Excel unduhan: header, nama file, badan zip xlsx.
+    let (s, ctype, cdisp, body) = api
+        .call_raw(&format!("{path}&format=xlsx"), Some(&admin))
+        .await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(ctype.unwrap().contains("spreadsheetml.sheet"));
+    assert!(
+        cdisp
+            .unwrap()
+            .contains("kehadiran-2026-12-22-sd-2026-12-23.xlsx")
+    );
+    assert!(body.starts_with("PK"), "xlsx adalah zip");
+
     // Tanggal/format tidak valid ditolak jelas.
     for bad in [
         "/api/admin/attendance?from=2026-02-30&to=2026-12-23",
         "/api/admin/attendance?from=2026-12-23&to=2026-12-22",
         "/api/admin/attendance?from=2020-01-01&to=2026-12-23",
-        "/api/admin/attendance?format=xlsx",
+        "/api/admin/attendance?format=pdf",
     ] {
         let (s, _, _) = api.call("GET", bad, Some(&admin), None).await;
         assert_eq!(s, StatusCode::BAD_REQUEST, "{bad}");

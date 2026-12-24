@@ -1699,3 +1699,86 @@ goyangan badan saja.
   ada tulang terbalik pada rig aslinya). Bukti pertama: deploy, hard
   refresh sekali, lihat avatar diam lalu jalan/lari; teman melihat dari
   layarnya juga.
+
+## 24 Des 2026 - report kehadiran Excel 4 sheet (format utama admin)
+
+Permintaan Mada 24 Des 2026: CSV 18-24 Des susah dibaca kalau data banyak
+(detail sesi digabung satu sel titik koma), jadi unduhan utama admin kini
+Excel `.xlsx` yang layak dilihat manajer/C-level; CSV/JSON tetap ada
+sebagai data mentah. Constraint kamera tidak disentuh; tidak ada data
+produksi dihapus; tanpa browser automation.
+
+### Yang berubah
+
+- **Endpoint**: `GET /api/admin/attendance?from=...&to=...&format=xlsx`
+  mengunduh `kehadiran-<awal>-sd-<akhir>.xlsx`. Khusus admin ditegakkan
+  server sama seperti CSV (belum masuk 401, bukan admin 403). Sumber data
+  dan logika sama persis dengan report lama (pecah per hari Asia/Jakarta,
+  total gabungan interval sehingga tumpang tindih tidak dobel, sesi
+  berjalan dihitung sampai report dibuat) - modul baru
+  `backend/src/attendance_xlsx.rs` hanya memformat `Report` yang sama
+  memakai `rust_xlsxwriter` 0.105 (tanpa layanan eksternal).
+- **Workbook 4 sheet**, masing-masing dengan blok judul (nama ruang,
+  "Laporan Kehadiran", rentang tanggal Indonesia, waktu dibuat WIB,
+  catatan definisi + pencatatan dimulai sejak fitur report terpasang di
+  server sehingga hari sebelum itu kosong bukan berarti tidak hadir),
+  palet krem/teal/coral, header teal teks putih, baris selang-seling,
+  total tebal bergaris, header beku, area cetak A4 landscape fit-to-width,
+  baris header berulang saat cetak, footer nomor halaman:
+  1. **Ringkasan** - kartu angka kunci (total orang, total jam,
+     rata-rata jam/orang, hari tersibuk), lalu satu baris per orang urut
+     total terbesar: nama, username, total jam angka dua desimal, total
+     durasi terbaca, hari hadir, rata-rata jam/hari hadir, masuk paling
+     awal, keluar paling akhir (jam dinding sungguhan; potongan lanjutan
+     tengah malam tidak dihitung sebagai masuk 00:00/keluar 24:00),
+     jumlah sesi, baris TOTAL, filter.
+  2. **Matriks Harian** - baris orang, kolom tanggal dalam rentang
+     (header hari/tanggal Indonesia, akhir pekan coral), sel total jam
+     hari itu sebagai angka, kosong bila tidak hadir, skala warna
+     krem-kuning-coral (conditional formatting), kolom total di kanan,
+     baris TOTAL jam per hari + orang hadir di bawah, nama/username ikut
+     beku saat geser kanan.
+  3. **Detail Sesi** - satu baris per potongan sesi per hari (tidak
+     digabung): tanggal, nama, username, mulai, selesai, durasi jam
+     angka, durasi terbaca, alasan berakhir, sedang berjalan,
+     keterangan lanjutan/lanjut hari berikutnya. Filter + header beku.
+     Catatan di sheet: sesi tumpang tindih tampil apa adanya sehingga
+     jumlah durasi detail bisa lebih besar dari total gabungan Ringkasan.
+  4. **Harian** - satu baris per orang per hari seperti CSV tanpa kolom
+     detail gabungan, plus total jam angka dan total detik. Filter,
+     header beku, baris TOTAL.
+- **Angka tetap angka**: jam ditulis numerik dua desimal (bisa dihitung
+  ulang di Excel), tanggal/jam dinding sebagai nilai tanggal/waktu Excel
+  format Indonesia (`[$-421]`), termasuk selesai 24:00:00.
+- **UI panel admin**: tombol utama **Unduh Excel** di samping Tampilkan;
+  Unduh CSV dan Unduh JSON tetap ada sebagai data mentah, teks penjelasan
+  diperbarui.
+
+### Verifikasi
+
+- `cargo test`: **146 unit + 18 integrasi HTTP lolos** (baru: 4 tes modul
+  xlsx - agregasi/urutan, label Indonesia, membuka kembali hasil xlsx via
+  unzip XML memeriksa 4 sheet berurutan, nilai numerik sel jam/KPI/total,
+  sel kosong matriks, skala warna, freeze pane, filter, area cetak,
+  warna styling; report kosong tetap 4 sheet - dan tes HTTP diperluas:
+  xlsx bukan admin 403, admin 200 content-type spreadsheetml + nama file
+  + badan zip, format tidak dikenal tetap 400).
+- `cargo clippy --all-targets -- -D warnings` bersih, `cargo fmt --check`
+  bersih, `npm run build` frontend lolos.
+- Smoke server lokal data sementara: tanpa login unduhan xlsx 401;
+  admin pertama daftar+verifikasi OTP dev lalu unduh xlsx 200 dengan
+  nama file dan content-type benar, zip berisi 4 sheet.
+- QA visual: workbook contoh 8 orang 18-24 Des 2026 (data buatan, termasuk
+  sesi lewat tengah malam dan sesi berjalan) dibuka di LibreOffice dan
+  dirender PDF 4 halaman - blok judul, kartu KPI, skala warna matriks,
+  header akhir pekan, dan footer terbaca rapi; nilai sel dicek ulang
+  dengan openpyxl (angka, freeze, filter, conditional formatting).
+- **Belum terverifikasi**: dibuka di Microsoft Excel sungguhan (baru
+  LibreOffice + openpyxl), dan unduhan dari server kantor setelah deploy.
+
+### Cara deploy
+
+Di server kantor: `git pull` lalu `docker compose up -d --build` (tanpa
+`-v`; data kehadiran di volume tidak disentuh). Setelah hidup, masuk
+sebagai admin -> panel Admin -> Report kehadiran harian -> pilih rentang
+-> **Unduh Excel**.

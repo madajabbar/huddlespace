@@ -119,7 +119,7 @@ export function openAdmin({ world, claims, locks = [], onRelease, onUnlock, toas
       a.click();
       a.remove();
       setTimeout(() => URL.revokeObjectURL(url), 4000);
-      toast(`Report kehadiran ${format.toUpperCase()} diunduh.`);
+      toast(`Report kehadiran ${format === 'xlsx' ? 'Excel' : format.toUpperCase()} diunduh.`);
     } catch (e) {
       attError(e.message);
     }
@@ -248,11 +248,12 @@ export function openAdmin({ world, claims, locks = [], onRelease, onUnlock, toas
   const modal = h('div', { class: 'modal' },
     h('h2', {}, '🛠️ Pengaturan admin'),
     h('h3', { style: { margin: '8px 0 4px', fontSize: '15px' } }, '📋 Report kehadiran harian'),
-    h('p', { class: 'sub' }, 'Per akun per hari (Asia/Jakarta): total durasi terhubung di ruang sejak masuk setelah login sampai terputus/logout, jam masuk pertama, jam keluar terakhir, dan detail tiap sesi. Sesi melewati tengah malam dipecah per hari; sesi yang masih berjalan dihitung sampai report dibuat.'),
+    h('p', { class: 'sub' }, 'Per akun per hari (Asia/Jakarta): total durasi terhubung di ruang sejak masuk setelah login sampai terputus/logout, jam masuk pertama, jam keluar terakhir, dan detail tiap sesi. Unduh Excel untuk laporan rapi 4 sheet (Ringkasan, Matriks Harian, Detail Sesi, Harian); CSV/JSON adalah data mentah. Sesi melewati tengah malam dipecah per hari; sesi yang masih berjalan dihitung sampai report dibuat.'),
     h('div', { class: 'admin-grid att-range' },
       h('label', { class: 'field' }, h('span', {}, 'Dari tanggal'), attFrom),
       h('label', { class: 'field' }, h('span', {}, 'Sampai tanggal'), attTo),
       h('button', { class: 'btn', onclick: () => loadAttendance() }, 'Tampilkan'),
+      h('button', { class: 'btn', onclick: () => downloadAttendance('xlsx') }, '📊 Unduh Excel'),
       h('button', { class: 'btn ghost', onclick: () => downloadAttendance('csv') }, '⬇ Unduh CSV'),
       h('button', { class: 'btn ghost', onclick: () => downloadAttendance('json') }, '⬇ Unduh JSON')),
     attMsg,
