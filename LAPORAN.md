@@ -1782,3 +1782,75 @@ Di server kantor: `git pull` lalu `docker compose up -d --build` (tanpa
 `-v`; data kehadiran di volume tidak disentuh). Setelah hidup, masuk
 sebagai admin -> panel Admin -> Report kehadiran harian -> pilih rentang
 -> **Unduh Excel**.
+## 24 Des 2026 - toolbar bisa diciutkan + tombol bisa diatur
+
+Permintaan Mada dari screenshot toolbar bawah (Mic, Kamera, Share, Record,
+Kunci, Wave, Emote, Joget, Toa, Status, Media, Game, Avatar, Perangkat,
+Admin, Keluar): toolbar bisa di-minimize dan tombolnya bisa
+ditampil-sembunyikan.
+
+### Yang berubah
+
+- **Ciutkan toolbar:** tombol kecil **⌄** di ujung kanan toolbar
+  (bertumpuk dengan tombol ⋯) menyembunyikan toolbar menjadi pegangan
+  tipis **⌃ Toolbar** di bawah. Klik pegangan untuk memunculkan lagi.
+  Selama ciut, media yang sedang aktif tetap terlihat di pegangan:
+  **🎙️ Mic menyala**, **📷 Kamera menyala**, **🖥️ Share aktif**, dan
+  **🔴 REC mm:ss** — mic tidak pernah hidup tanpa tanda.
+- **Atur toolbar:** tombol kecil **⋯** di ujung kanan membuka panel
+  **Atur toolbar** berisi daftar semua tombol dengan saklar
+  tampil/sembunyi. Perubahan langsung berlaku tanpa reload, urutan
+  tombol tetap. **Mic, Kamera, dan Keluar tidak bisa disembunyikan**
+  (saklar nonaktif + keterangan "Selalu tampil"; normalisasi preferensi
+  juga menolak ketiganya walau `localStorage` diubah manual). Baris
+  **Admin** hanya muncul untuk admin. Ada tombol **Kembalikan bawaan**
+  dan **Selesai**. Menyembunyikan Emote/Status sekaligus menutup menu
+  popup-nya, dan shortcut Emote (Q) tidak membuka menu saat tombolnya
+  disembunyikan atau toolbar sedang ciut.
+- **Tersimpan per pengguna:** keadaan ciut + daftar tombol tersembunyi
+  disimpan di `localStorage` kunci `hs_toolbar_<id pengguna>`
+  (`game.js` kini meneruskan `userId` ke `Toolbar`), jadi bertahan
+  setelah reload dan tidak tercampur antar akun di browser yang sama.
+- **Viewport sempit:** tombol tersembunyi benar-benar `display:none`
+  (pemisah ikut hilang bila tidak ada tombol terlihat di salah satu
+  sisinya), tombol boleh menyusut (`flex: 0 1 auto`, label ellipsis),
+  dan container query stage baru di ≤760px / ≤480px / ≤360px mengecilkan
+  min-width, padding, dan ikon (label sudah hilang di ≤1100px seperti
+  sebelumnya; kbd + pemisah hilang di ≤480px). Toolbar tetap
+  `max-width: 100%` di dalam `hud-bottom` kiri/kanan 8–12px, dengan
+  gulir horizontal hanya sebagai jalan terakhir.
+- Constraint kamera/`getUserMedia` tidak disentuh sama sekali; tidak
+  ada perubahan backend/report/admin.
+
+### Cara memakai
+
+1. Klik **⌄** (kanan bawah, di atas tombol ⋯) → toolbar jadi pegangan
+   tipis. Nyalakan mic/kamera/share/record dulu untuk melihat
+   indikatornya tetap tampil di pegangan; klik pegangan untuk membuka.
+2. Klik **⋯** → matikan saklar tombol yang tidak dipakai (mis. Game,
+   Joget) → tombol langsung hilang. **Kembalikan bawaan** untuk reset.
+3. Muat ulang halaman → keadaan ciut dan pilihan tombol harus bertahan;
+   login akun lain → pilihannya sendiri.
+
+### Verifikasi
+
+- `cargo test`: **142 unit + 18 integrasi HTTP lolos**;
+  `cargo clippy --all-targets -- -D warnings` bersih;
+  `cargo fmt --check` bersih; `npm run build` lolos
+  (JS 864,87 kB / gzip 233,55 kB, CSS 39,58 kB / gzip 9,25 kB).
+- Server lokal data sementara terpisah (port 8797, bukan data
+  produksi): `node frontend/scripts/ui-check.mjs` **lolos penuh**
+  pada jalan kedua, termasuk 17 cek baru toolbar (normalisasi menolak
+  Mic/Kamera/Keluar/Admin-non-admin, 16 baris admin vs 15 non-admin,
+  saklar Game langsung menyembunyikan + tersimpan, menu Emote tidak
+  nyangkut, Kembalikan bawaan, ciut + indikator mic/kamera/share/REC
+  01:15, klik pegangan membuka lagi, preferensi bertahan di sesi baru
+  pengguna sama). Jalan pertama di DB segar gagal 2 cek lama
+  non-admin (akun uji pertama menjadi admin — pola lama yang sama).
+- `node scripts/smoke.mjs` terhadap server yang sama: **semua
+  pemeriksaan lolos**.
+- **Belum terverifikasi di browser sungguhan** (tanpa browser
+  automation): tampilan pegangan + panel saklar, rasa klik ⌄/⋯,
+  indikator dengan mic/kamera/share/record asli, dan perilaku toolbar
+  di viewport sempit sungguhan (container query baru). Perlu dicoba
+  Mada setelah deploy seperti biasa.

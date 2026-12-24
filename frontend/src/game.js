@@ -314,6 +314,7 @@ export class Game {
     this.toolbar = new Toolbar(this.stage, {
       emotes: world.emotes,
       isAdmin: this.me.is_admin,
+      userId: this.me.id,
       focusScene: () => this.focusScene(),
       on: {
         mic: () => this.toggleMic(),

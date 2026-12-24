@@ -22,7 +22,7 @@ const world = await (await realFetch(`${BASE}/api/world`, { headers: { Cookie: c
 globalThis.fetch = (url, opts = {}) => realFetch(url.startsWith('/') ? BASE + url : url, { ...opts, headers: { ...(opts.headers || {}), Cookie: cookie } });
 
 const { Hud } = await import('../src/ui/hud.js');
-const { Toolbar, GESTURES } = await import('../src/ui/toolbar.js');
+const { Toolbar, GESTURES, normalizeToolbarPrefs } = await import('../src/ui/toolbar.js');
 const { MediaUi } = await import('../src/ui/mediaUi.js');
 const { SpaceRecorder, canRecord, recordCanvasSize } = await import('../src/recorder.js');
 const { Panel } = await import('../src/ui/panel.js');
@@ -71,8 +71,8 @@ console.log('\nToolbar');
 const calls = [];
 const rec = (name) => (...a) => calls.push([name, ...a]);
 const tb = new Toolbar(stage, {
-  emotes: world.emotes, isAdmin: true, focusScene: () => {},
-  on: Object.fromEntries(['mic', 'cam', 'share', 'record', 'lock', 'gesture', 'wave', 'emote', 'dance', 'status', 'avatar', 'admin', 'logout'].map((k) => [k, rec(k)])),
+  emotes: world.emotes, isAdmin: true, userId: 42, focusScene: () => {},
+  on: Object.fromEntries(['mic', 'cam', 'share', 'record', 'lock', 'gesture', 'wave', 'emote', 'dance', 'toa', 'status', 'mediashare', 'games', 'avatar', 'devices', 'admin', 'logout'].map((k) => [k, rec(k)])),
 });
 for (const [label, name] of [['Mic', 'mic'], ['Kamera', 'cam'], ['Share', 'share'], ['Record', 'record'], ['Kunci', 'lock']]) {
   calls.length = 0;
@@ -94,6 +94,65 @@ tb.setLock({ available: false, locked: false });
 ok(tb.lockBtn.disabled, 'tombol Kunci nonaktif di luar ruangan berpintu');
 tb.setStatus('dnd');
 tb.setDancing(true);
+
+// Kustomisasi + ciutkan toolbar: preferensi per pengguna, tombol wajib
+// tidak bisa disembunyikan, indikator media tetap terlihat saat ciut.
+const norm = normalizeToolbarPrefs({ minimized: true, hidden: ['mic', 'cam', 'logout', 'game', 'bogus', 'admin', 'game'] }, false);
+ok(norm.minimized && norm.hidden.join(',') === 'game', 'normalizeToolbarPrefs: Mic/Kamera/Keluar/Admin(non-admin)/id asing tidak bisa disembunyikan');
+ok(normalizeToolbarPrefs({ hidden: ['admin'] }, true).hidden.join(',') === 'admin', 'normalizeToolbarPrefs: Admin boleh disembunyikan oleh admin');
+ok(tb.settingsMenu.querySelectorAll('.toolbar-setting').length === 16, 'panel Atur toolbar: 16 baris untuk admin');
+const micSetting = tb.settingsMenu.querySelector('input[data-tool-setting="mic"]');
+ok(micSetting.disabled && micSetting.checked && tb.settingsMenu.textContent.includes('Selalu tampil'), 'saklar Mic nonaktif + keterangan "Selalu tampil"');
+ok(tb.setToolVisible('mic', false) === false && tb.setToolVisible('logout', false) === false
+  && !tb.micBtn.classList.contains('tool-hidden') && !tb.logoutBtn.classList.contains('tool-hidden'),
+  'Mic & Keluar menolak disembunyikan lewat API juga');
+const gameSetting = tb.settingsMenu.querySelector('input[data-tool-setting="game"]');
+gameSetting.checked = false;
+gameSetting.dispatchEvent(mkEvent('change'));
+ok(tb.gameBtn.classList.contains('tool-hidden'), 'saklar Game dimatikan → tombol Game langsung hilang tanpa reload');
+ok(JSON.parse(localStorage.getItem('hs_toolbar_42')).hidden.includes('game'), 'pilihan tombol tersimpan per pengguna (hs_toolbar_42)');
+tb.toggleEmotes();
+ok(!tb.emoteMenu.classList.contains('hidden'), 'menu Emote terbuka sebelum tombolnya disembunyikan');
+tb.setToolVisible('emote', false);
+ok(tb.emoteMenu.classList.contains('hidden'), 'menyembunyikan Emote menutup menu popup-nya (tidak nyangkut)');
+tb.toggleEmotes();
+ok(tb.emoteMenu.classList.contains('hidden'), 'shortcut Emote tidak membuka menu saat tombolnya disembunyikan');
+tb.setToolVisible('emote', true);
+byText(tb.settingsMenu, 'Kembalikan bawaan').click();
+ok(!tb.gameBtn.classList.contains('tool-hidden') && gameSetting.checked
+  && JSON.parse(localStorage.getItem('hs_toolbar_42')).hidden.length === 0,
+  '"Kembalikan bawaan" memunculkan lagi semua tombol + saklar ikut menyala');
+tb.setMedia({ mic: true, cam: true, screen: true, rec: true, recSecs: 75 });
+tb.minBtn.click();
+ok(tb.bar.classList.contains('hidden') && !tb.handle.classList.contains('hidden'), 'tombol ⌄ menciutkan toolbar jadi pegangan');
+ok(!tb.handleChips.mic.classList.contains('hidden') && !tb.handleChips.cam.classList.contains('hidden')
+  && !tb.handleChips.share.classList.contains('hidden') && !tb.handleChips.rec.classList.contains('hidden')
+  && tb.handleChips.rec.textContent.includes('REC 01:15'),
+  'toolbar ciut: indikator mic/kamera/share/REC + waktu tetap terlihat');
+ok(JSON.parse(localStorage.getItem('hs_toolbar_42')).minimized === true, 'keadaan ciut tersimpan per pengguna');
+tb.handle.click();
+ok(!tb.bar.classList.contains('hidden') && tb.handle.classList.contains('hidden')
+  && JSON.parse(localStorage.getItem('hs_toolbar_42')).minimized === false,
+  'klik pegangan memunculkan toolbar lagi + pilihan tersimpan');
+// Preferensi bertahan untuk sesi berikutnya (toolbar baru, pengguna sama).
+tb.setToolVisible('game', false);
+tb.setMinimized(true);
+const stage2 = new Element('main');
+document.body.append(stage2);
+const tb2 = new Toolbar(stage2, { emotes: world.emotes, isAdmin: true, userId: 42, focusScene: () => {}, on: {} });
+ok(tb2.bar.classList.contains('hidden') && tb2.gameBtn.classList.contains('tool-hidden')
+  && !tb2.micBtn.classList.contains('tool-hidden'),
+  'sesi baru pengguna sama: toolbar tetap ciut + Game tetap tersembunyi, Mic tetap tampil');
+tb2.setMinimized(false);
+tb2.resetPrefs();
+// Non-admin: tidak ada tombol/baris Admin.
+const stage3 = new Element('main');
+document.body.append(stage3);
+const tb3 = new Toolbar(stage3, { emotes: world.emotes, isAdmin: false, userId: 43, focusScene: () => {}, on: {} });
+ok(!tb3.adminBtn && tb3.settingsMenu.querySelectorAll('.toolbar-setting').length === 15
+  && !tb3.settingsMenu.querySelector('input[data-tool-setting="admin"]'),
+  'non-admin: tombol + baris Admin tidak ditampilkan');
+tb.setMedia({ mic: false, cam: false, screen: false, rec: false });
 
 console.log('\nMedia UI + perekam');
 const mcalls = [];

@@ -126,16 +126,17 @@ kbd {
 /* Toolbar bawah */
 .hud-bottom { left: 12px; right: 12px; bottom: 14px; display: flex; justify-content: center; }
 .hud-bottom > .menu { pointer-events: auto; }
-.toolbar { display: flex; gap: 4px; padding: 6px; align-items: center; max-width: 100%; overflow-x: auto; scrollbar-width: thin; scrollbar-color: rgba(214,165,78,.45) transparent; }
+.toolbar { display: flex; gap: 4px; padding: 6px; align-items: center; max-width: 100%; box-sizing: border-box; overflow-x: auto; scrollbar-width: thin; scrollbar-color: rgba(214,165,78,.45) transparent; }
 .toolbar::-webkit-scrollbar { height: 4px; }
 .toolbar::-webkit-scrollbar-thumb { background: rgba(214,165,78,.45); border-radius: 4px; }
-.tool { flex: none; }
+.tool { flex: 0 1 auto; }
 .tool {
   position: relative; display: flex; flex-direction: column; align-items: center; gap: 2px;
   min-width: 58px; padding: 7px 8px 5px; border-radius: 11px; border: 0; cursor: pointer;
   background: transparent; color: var(--cream); font-size: 11px; font-weight: 600;
 }
 .tool .ico { font-size: 19px; line-height: 1; }
+.tool .lbl { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tool:hover { background: rgba(255,255,255,.06); }
 .tool.active { background: var(--walnut-600); box-shadow: inset 0 -2px 0 var(--brass); }
 .tool.off { color: var(--muted); }
@@ -160,6 +161,59 @@ kbd {
 .dot.available { background: var(--ok); box-shadow: 0 0 6px var(--ok); }
 .dot.busy { background: var(--busy); }
 .dot.dnd { background: var(--dnd); }
+
+/* Toolbar diciutkan + kustomisasi tombol (24 Des 2026). */
+.tool.tool-hidden, .tool-sep.tool-hidden { display: none !important; }
+.tool-utils { display: flex; flex-direction: column; gap: 2px; flex: none; align-self: stretch; justify-content: center; }
+.tool-util {
+  width: 30px; flex: 1; min-height: 22px; padding: 2px 0; border: 0; border-radius: 8px;
+  background: transparent; color: var(--cream-dim); cursor: pointer; font-size: 15px; line-height: 1;
+}
+.tool-util:hover { background: rgba(255,255,255,.06); color: var(--cream); }
+.toolbar-handle {
+  display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 4px 8px;
+  max-width: 100%; padding: 5px 14px; cursor: pointer; color: var(--cream-dim);
+  font: inherit; font-size: 12px; font-weight: 600;
+}
+.toolbar-handle:hover { color: var(--cream); border-color: rgba(214,165,78,.55); }
+.handle-grip { color: var(--brass-soft); font-size: 14px; line-height: 1; }
+.handle-chip { padding: 2px 8px; border-radius: 99px; background: rgba(123,211,137,.16); color: var(--ok); white-space: nowrap; }
+.handle-chip.share { background: rgba(214,165,78,.16); color: var(--brass-soft); }
+.handle-chip.rec { background: rgba(239,100,97,.18); color: #ff8a8a; animation: recPulse 1.2s infinite; }
+.menu.toolbar-settings { width: min(320px, 100%); max-height: min(78vh, 560px); }
+.toolbar-settings-hint { font-size: 12px; color: var(--muted); padding: 0 4px 4px; }
+.toolbar-settings-list { display: grid; gap: 2px; overflow-y: auto; min-height: 0; padding-right: 2px; }
+.toolbar-setting {
+  display: flex; align-items: center; gap: 10px; padding: 6px 8px; border-radius: 9px;
+  cursor: pointer; font-size: 13px; color: var(--cream);
+}
+.toolbar-setting:hover { background: rgba(255,255,255,.06); }
+.toolbar-setting.always { cursor: default; }
+.toolbar-setting .ico { width: 22px; text-align: center; font-size: 16px; flex: none; }
+.toolbar-setting-label { flex: 1; min-width: 0; }
+.toolbar-setting-note { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.switch { position: relative; width: 38px; height: 22px; flex: none; }
+.switch input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; z-index: 1; }
+.switch input:disabled { cursor: default; }
+.switch-track {
+  position: absolute; inset: 0; border-radius: 99px; box-sizing: border-box;
+  background: rgba(255,255,255,.14); border: 1px solid rgba(214,165,78,.3); transition: background .15s;
+}
+.switch-track::after {
+  content: ''; position: absolute; left: 2px; top: 2px; width: 16px; height: 16px;
+  border-radius: 50%; background: var(--cream-dim); transition: transform .15s, background .15s;
+}
+.switch input:checked + .switch-track { background: var(--brass); }
+.switch input:checked + .switch-track::after { transform: translateX(16px); background: #2a1d17; }
+.switch input:disabled + .switch-track { opacity: .55; }
+.switch input:focus-visible + .switch-track { outline: 2px solid var(--brass-soft); outline-offset: 2px; }
+.toolbar-settings-foot { display: flex; gap: 8px; padding-top: 6px; }
+.toolbar-settings-foot button {
+  flex: 1; padding: 8px; border-radius: 9px; cursor: pointer; font: inherit; font-size: 13px; font-weight: 600;
+  border: 1px solid rgba(214,165,78,.35); background: transparent; color: var(--cream);
+}
+.toolbar-settings-foot button:hover { background: rgba(255,255,255,.06); }
+.toolbar-settings-foot .toolbar-settings-done { background: var(--walnut-600); }
 
 /* Joystick + indikator tombol kiri bawah */
 .hud-bl { left: 14px; bottom: 14px; display: flex; align-items: flex-end; gap: 12px; }
@@ -504,6 +558,31 @@ canvas.boxing { cursor: crosshair; }
   .stage:has(> .toa:not(.hidden)) .hud-tl,
   .stage:has(> .toa:not(.hidden)) .hud-top { top: 92px; }
   .screen-stage.mini { width: 240px; height: 150px; }
+}
+
+/* Stage sempit: toolbar menyusut (tombol tersembunyi memberi ruang lewat
+   display:none), bukan overflow. Di bawah 1100px label sudah disembunyikan
+   oleh blok container di atas; di sini ikon + padding ikut mengecil. */
+@container stage (max-width: 760px) {
+  .hud-bottom { left: 8px; right: 8px; bottom: 8px; }
+  .toolbar { gap: 2px; padding: 4px; }
+  .tool { min-width: 38px; padding: 6px 3px 5px; }
+  .tool .ico { font-size: 18px; }
+  .tool-sep { margin: 4px 1px; }
+  .tool-util { width: 26px; }
+}
+@container stage (max-width: 480px) {
+  .toolbar { gap: 1px; }
+  .tool { min-width: 32px; padding: 6px 2px; }
+  .tool .ico { font-size: 16px; }
+  .tool kbd { display: none; }
+  .tool-sep { display: none; }
+  .tool-util { width: 24px; font-size: 13px; }
+  .handle-chip { padding: 2px 6px; }
+}
+@container stage (max-width: 360px) {
+  .tool { min-width: 28px; }
+  .tool .ico { font-size: 15px; }
 }
 /* Stage pendek (mis. jendela 1198×489): minimap kecil, tanpa teks bantuan, kartu aksi bisa digulir. */
 @container stage (max-height: 620px) {
