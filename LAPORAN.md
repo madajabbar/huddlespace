@@ -2318,3 +2318,114 @@ sebelumnya tidak ada, bukan berarti mic tidak pernah menyala).
   divalidasi server; bila track mic mati di tengah jalan tanpa laporan
   klien (mis. perangkat dicabut), catatan `mic_off` baru muncul saat
   klien melapor mati atau pengguna keluar.
+
+## Presentasi ala Google Meet: Penuh/Sedang/Kecil (24 Desember 2026)
+
+Feedback Ci Ame (disampaikan Mada 24 Des 2026 18:28 WIB): share screen
+lebih enak, layarnya lebih penuh seperti layout Google Meet, tapi bisa
+dikecilkan juga. Pemilik tugas: Moona.
+
+### Perilaku baru
+
+1. **Tata letak presentasi ala Meet.** Saat ada share screen dengan ukuran
+   Penuh/Sedang, presentasi mengambil porsi besar area bebas dan peserta
+   menjadi strip tile kecil: di sisi kanan presentasi bila area bebas
+   lebar (≥920 px), atau baris di bawah presentasi yang bisa digeser
+   mendatar bila area sempit. Strip tidak menutupi presentasi karena
+   ruangnya dicadangkan dalam hitungan geometri. Panel kanan chat/orang
+   tetap bisa dibuka: di desktop panggung menyempit sendiri, di mobile
+   (panel melayang di atas panggung) presentasi menyempit sebesar lebar
+   panel yang menimpa, jadi tidak tertutup panel. Buka/ciut panel
+   memicu hitung ulang sampai transisi panel menetap.
+2. **Pilihan ukuran Penuh/Sedang/Kecil** sebagai segmented control di
+   bilah presentasi (label pendek Bahasa Indonesia). Pilihan tersimpan
+   per pengguna di localStorage (`hs_share_size_<id>`, pola yang sama
+   dengan keadaan strip peserta) dan dipakai lagi pada presentasi
+   berikutnya; pengguna tanpa pilihan tersimpan mulai dari Penuh.
+3. **Penuh** hampir memenuhi area bebas dengan proporsi sumber utuh
+   (`object-fit: contain`, tidak kepotong) dan terkunci fixed di tempat
+   tetap, tidak bisa digeser (keputusan Tiffany dipertahankan).
+   **Sedang** di tengah area bebas, fixed juga, tidak menutupi panel
+   kanan. **Kecil** panel melayang bebas diseret/diubah ukuran seperti
+   sebelumnya, dijepit agar tidak tertutup panel kanan; strip peserta
+   kembali ke posisi normal di atas.
+4. **Presentasi berakhir** → kelas tata letak presentasi, strip sisi/
+   bawah, dan inset panel dibersihkan; kembali ke kantor 3D normal
+   tanpa sisa layout.
+5. **PiP dan badge REC + tombol Simpan** tetap di bilah/strip dan
+   terjangkau di semua ukuran (badge REC ikut strip sisi/bawah dan
+   membungkus rapi di ruang sempit).
+6. **Viewport sempit:** strip peserta pindah ke bawah presentasi,
+   presentasi menyesuaikan, bilah judul membungkus sehingga tombol
+   Penuh/Sedang/Kecil, PiP, dan Berhenti tetap terjangkau.
+7. **Presenter sendiri** tetap mulai sebagai pratinjau Kecil agar bisa
+   berjalan (tidak dipaksa Penuh), pilihan ukuran tersimpan tidak
+   ditimpa, dan Penuh/Sedang tetap bisa dipilih manual.
+
+Constraint kamera (`getUserMedia` di `media.js`) tidak disentuh,
+backend tidak diubah, dan tidak ada data yang dihapus.
+
+### Hasil tes
+
+Server uji lokal data sementara terpisah (port 8799, `GR_DATA_DIR` di
+folder Temp, mode dev email; bukan data produksi/kantor):
+
+- `cd frontend && npm run build` lolos.
+- `node scripts/smoke.mjs http://127.0.0.1:8799 kode-lokal-uji --tour`
+  **SEMUA PEMERIKSAAN LOLOS**.
+- `node frontend/scripts/ui-check.mjs …` **SEMUA PEMERIKSAAN UI LOLOS**
+  (100 ✔, 0 ✘), termasuk cek baru: bawaan penonton Penuh dengan tombol
+  Penuh/Sedang/Kecil; Penuh area lebar 1100 px dengan strip di sisi
+  kanan; Sedang lebih kecil di tengah + tersimpan per pengguna; panel
+  kanan terbuka → presentasi menyempit (tepi kanan 768 ≤ 940) dan
+  melebar lagi saat panel diciutkan; Kecil melayang bebas; viewport
+  sempit 390×700 → strip di bawah tidak menutupi presentasi; pilihan
+  ukuran bertahan untuk pengguna yang sama dan tidak bocor ke pengguna
+  lain; PiP + REC Simpan terjangkau di semua ukuran; presentasi
+  berakhir bersih tanpa sisa layout; layar sendiri mulai Kecil tanpa
+  menimpa pilihan tersimpan dan bisa dipilih Penuh manual.
+- `node frontend/scripts/scene-check.mjs …` lolos (kantor 1003 mesh,
+  avatar, kendaraan OK).
+- `node frontend/scripts/game-check.mjs …` **SEMUA PEMERIKSAAN KLIEN
+  LOLOS** (92 ✔, 0 ✘), termasuk presentasi penonton Penuh terkunci,
+  Kecil bebas digeser, Sedang dan Penuh terkunci lagi di klien asli.
+
+### Cara menjalankan / deploy
+
+Di server kantor seperti biasa (tab terbuka auto-refresh versi):
+
+```bash
+git pull
+docker compose up -d --build
+```
+
+Jangan `docker compose down -v` (volume data kantor). Tidak ada
+migrasi baru; ukuran presentasi tersimpan di browser masing-masing
+pengguna.
+
+### Checklist manual untuk Mada / Ci Ame (setelah deploy)
+
+- [ ] Teman share screen → presentasi tampil Penuh, peserta jadi strip
+  kecil di kanan; coba Sedang lalu Kecil (Kecil bisa diseret), muat
+  ulang halaman → ukuran terakhir dipakai lagi.
+- [ ] Saat presentasi Penuh, buka panel Chat/Orang → presentasi
+  menyempit, tidak tertutup panel; ciutkan panel → melebar lagi.
+- [ ] Share screen sendiri → mulai sebagai pratinjau Kecil dan tetap
+  bisa berjalan; pilih Penuh manual bila ingin melihat layar sendiri
+  besar.
+- [ ] Di HP / jendela sempit: strip peserta di bawah presentasi,
+  tombol Penuh/Sedang/Kecil + PiP tetap terjangkau; buka panel chat →
+  presentasi menyempit, tidak tertutup panel.
+- [ ] Rekam saat presentasi (badge REC + Simpan terlihat di semua
+  ukuran) dan coba PiP dari ukuran Penuh/Sedang/Kecil.
+
+### Belum terverifikasi
+
+- Visual browser sungguhan (tanpa browser automation): kerapian strip
+  sisi/bawah, bilah yang membungkus di jendela sangat sempit, dan rasa
+  transisi saat panel kanan dibuka/diciutkan perlu dilihat Mada/Ci Ame
+  lewat checklist di atas.
+- Share screen dua orang sungguhan dengan aspek sumber ekstrem
+  (ultrawide/portrait) belum dicoba; geometri dibuktikan tes DOM
+  tiruan dengan aspek 16:9 dan hitungan contain yang sama seperti
+  sebelumnya.

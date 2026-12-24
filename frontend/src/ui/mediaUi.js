@@ -1,7 +1,8 @@
-// UI media: strip kamera/peserta di atas (bisa diciutkan; saat tertutup
-// tetap ada indikator kecil siapa yang sedang bicara), panggung besar untuk
-// berbagi layar, badge REC untuk space yang sama, dan tombol aktifkan suara
-// bila autoplay diblokir.
+// UI media: strip kamera/peserta (bisa diciutkan; saat tertutup tetap ada
+// indikator kecil siapa yang sedang bicara), panggung berbagi layar ala
+// Google Meet (presentasi besar, peserta jadi strip kecil di sisi/bawah,
+// ukuran Penuh/Sedang/Kecil tersimpan per pengguna), badge REC untuk space
+// yang sama, dan tombol aktifkan suara bila autoplay diblokir.
 import { h } from '../util.js';
 
 const micIcon = (on) => (on ? '🎙️' : '🔇');
@@ -41,15 +42,34 @@ export class MediaUi {
     this.stageTitle = h('div', { class: 'title' });
     this.stageTabs = h('div', { class: 'tabs' });
     this.stageStop = h('button', { class: 'btn small danger', title: 'Berhenti berbagi layar', onclick: () => { this.cb.onStopShare(); this.cb.focusScene(); } }, '⏹ Berhenti');
-    this.stageMin = h('button', { class: 'btn small ghost', title: 'Perkecil panel layar', onclick: () => { this.minimized = !this.minimized; this.applyStage(true); this.cb.focusScene(); } }, 'Perkecil');
+    // Ukuran presentasi (feedback Ci Ame): Penuh/Sedang/Kecil, pilihan
+    // tersimpan per pengguna. Penuh & Sedang terkunci di tempat tetap
+    // (fixed, tidak bisa digeser — keputusan Tiffany); Kecil melayang
+    // bebas diseret/diubah ukuran seperti sebelumnya.
+    this.shareSize = 'penuh';
+    this.savedShareSize = 'penuh';
+    this.sizeBtns = {};
+    const sizeDefs = [
+      ['penuh', 'Penuh', 'Presentasi memenuhi layar (terkunci di tempat)'],
+      ['sedang', 'Sedang', 'Presentasi ukuran sedang di tengah (terkunci di tempat)'],
+      ['kecil', 'Kecil', 'Presentasi kecil melayang (bisa digeser)'],
+    ];
+    this.sizeSeg = h('div', { class: 'size-seg', role: 'group', 'aria-label': 'Ukuran presentasi' },
+      sizeDefs.map(([size, label, title]) => {
+        const b = h('button', {
+          class: 'btn small ghost size-btn', title, 'aria-pressed': 'false',
+          onclick: () => { this.setShareSize(size, true); this.cb.focusScene(); },
+        }, label);
+        b.dataset.size = size;
+        this.sizeBtns[size] = b;
+        return b;
+      }));
     this.stagePip = h('button', { class: 'btn small ghost', title: 'PiP: layar melayang di atas aplikasi lain', onclick: () => { this.togglePip(); this.cb.focusScene(); } }, '🗔 PiP');
-    // Perilaku bawaan (feedback Tiffany): panel DIPERBESAR = terkunci di
-    // tempat tetap (fixed, tidak bisa digeser/diubah ukuran); panel KECIL
-    // bebas diseret/diubah ukuran. Tidak ada lagi tombol Kunci/Lepas —
-    // Perkecil selalu terjangkau karena panel besar selalu muat jendela.
-    this.fixedPos = null; // {x,y,w,h} koordinat jendela saat panel besar
+    this.fixedPos = null; // {x,y,w,h} koordinat jendela saat Penuh/Sedang
+    this.panelInset = 0; // lebar panel kanan yang menimpa area panggung (mobile)
+    this.tileCount = 0;
     this.stageEl = h('div', { class: 'screen-stage glass hidden' },
-      this.stageBar = h('div', { class: 'bar', title: 'Panel besar terkunci di tempat — Perkecil untuk menggeser' }, this.stageTitle, this.stageTabs, h('div', { class: 'grow' }), this.stagePip, this.stageStop, this.stageMin),
+      this.stageBar = h('div', { class: 'bar', title: 'Presentasi terkunci di tempat — pilih Kecil untuk menggeser' }, this.stageTitle, this.stageTabs, h('div', { class: 'grow' }), this.sizeSeg, this.stagePip, this.stageStop),
       h('div', { class: 'video-wrap' }, this.stageVideo),
       this.stageResize = h('div', { class: 'stage-resize', title: 'Seret: ubah ukuran' }));
     stage.append(this.top, this.stageEl);
@@ -58,14 +78,26 @@ export class MediaUi {
     this.floatPos = null; // {x,y,w,h} setelah pengguna menyeret/mengubah ukuran
     try { this.floatPos = JSON.parse(localStorage.getItem('hs_share_float') || 'null'); } catch { this.floatPos = null; }
     this.initFloating();
-    // Jendela berubah ukuran: panel besar dihitung ulang ke tempat tetapnya
-    // (selalu muat, tombol Perkecil tidak pernah keluar layar); panel kecil
-    // dijepit kembali ke dalam area panggung.
+    // Jendela berubah ukuran: Penuh/Sedang dihitung ulang ke tempat tetapnya
+    // (selalu muat area bebas, tombol ukuran tidak pernah keluar layar);
+    // Kecil dijepit kembali ke dalam area bebas (tidak tertutup panel kanan).
     window.addEventListener('resize', () => {
       if (this.stageEl.classList.contains('hidden')) return;
-      if (!this.minimized) this.lockFixed();
-      else if (this.applyFloat) this.applyFloat();
+      this.applyStage();
     });
+    // Panel kanan (chat/orang) dibuka/diciutkan: presentasi menyesuaikan
+    // lebar area bebas, tidak tertutup panel. Transisi panel ±250 ms,
+    // jadi hitung ulang beberapa kali sampai tata letak menetap.
+    const app = this.stageParent.closest ? this.stageParent.closest('.app') : null;
+    if (app && typeof MutationObserver !== 'undefined') {
+      this.panelObserver = new MutationObserver(() => {
+        if (this.stageEl.classList.contains('hidden')) return;
+        for (const ms of [0, 90, 200, 340]) setTimeout(() => {
+          if (!this.stageEl.classList.contains('hidden')) this.applyStage();
+        }, ms);
+      });
+      this.panelObserver.observe(app, { attributes: true, attributeFilter: ['class'] });
+    }
     this.stageId = null;
     this.lastState = null;
   }
@@ -73,6 +105,75 @@ export class MediaUi {
   /** Kunci localStorage keadaan strip untuk satu pengguna. */
   stripKey() {
     return this.stripUserId ? `hs_media_strip_collapsed_${this.stripUserId}` : null;
+  }
+
+  /** Kunci localStorage ukuran presentasi untuk satu pengguna. */
+  shareSizeKey() {
+    return this.stripUserId ? `hs_share_size_${this.stripUserId}` : null;
+  }
+
+  /** Pilih ukuran presentasi. save=true menyimpan pilihan pengguna. */
+  setShareSize(size, save = false) {
+    if (!['penuh', 'sedang', 'kecil'].includes(size)) return;
+    this.shareSize = size;
+    this.minimized = size === 'kecil';
+    if (save) {
+      this.savedShareSize = size;
+      if (this.shareSizeKey()) {
+        try { localStorage.setItem(this.shareSizeKey(), size); } catch { /* abaikan */ }
+      }
+    }
+    if (!this.stageEl.classList.contains('hidden')) this.applyStage(true);
+  }
+
+  /**
+   * Area bebas untuk presentasi (koordinat jendela): area panggung 3D
+   * dikurangi panel kanan bila panel menimpanya (mobile: panel melayang
+   * di atas panggung; desktop: panggung sudah menyempit sendiri).
+   */
+  freeRect() {
+    const vw = window.innerWidth || this.stageParent.clientWidth || 1280;
+    const vh = window.innerHeight || this.stageParent.clientHeight || 800;
+    let left = 0; let top = 0; let right = vw; let bottom = vh;
+    const sr = this.stageParent.getBoundingClientRect ? this.stageParent.getBoundingClientRect() : null;
+    if (sr && sr.width > 0 && sr.height > 0) {
+      left = Math.max(0, sr.left); top = Math.max(0, sr.top);
+      right = Math.min(vw, sr.right); bottom = Math.min(vh, sr.bottom);
+    }
+    let panelInset = 0;
+    const app = this.stageParent.closest ? this.stageParent.closest('.app') : null;
+    const panel = app && app.querySelector ? app.querySelector('.panel') : null;
+    if (panel && app && !app.classList.contains('panel-min')) {
+      const pr = panel.getBoundingClientRect ? panel.getBoundingClientRect() : null;
+      if (pr && pr.width > 0 && pr.left < right && pr.right > left
+        && pr.top < bottom && pr.bottom > top && pr.left > left + 40) {
+        panelInset = Math.max(0, right - pr.left);
+        right = pr.left;
+      }
+    }
+    return {
+      left, top, right, bottom,
+      width: Math.max(0, right - left), height: Math.max(0, bottom - top),
+      panelInset,
+      stageLeft: sr ? sr.left : 0, stageTop: sr ? sr.top : 0,
+      stageWidth: sr && sr.width > 0 ? sr.width : vw,
+      stageHeight: sr && sr.height > 0 ? sr.height : vh,
+    };
+  }
+
+  /** Kelas tata letak presentasi di panggung + inset panel untuk CSS. */
+  updatePresentLayout(free) {
+    this.panelInset = free.panelInset;
+    const st = this.stageParent.style;
+    if (st && st.setProperty) st.setProperty('--present-panel-inset', `${free.panelInset}px`);
+    const presenting = !this.stageEl.classList.contains('hidden');
+    const rail = presenting && this.shareSize !== 'kecil'
+      && free.width >= 920 && free.height >= 420;
+    const bottomStrip = presenting && this.shareSize !== 'kecil' && !rail;
+    this.stageParent.classList.toggle('presenting', presenting);
+    this.stageParent.classList.toggle('present-rail', rail);
+    this.stageParent.classList.toggle('present-bottom', bottomStrip);
+    return rail;
   }
 
   /** Ciutkan/buka strip peserta. save=true menyimpan pilihan pengguna. */
@@ -113,12 +214,15 @@ export class MediaUi {
     const el = this.stageEl;
     const clampPos = () => {
       if (!this.floatPos) return;
-      const pw = this.stageParent.clientWidth || window.innerWidth;
-      const ph = this.stageParent.clientHeight || window.innerHeight;
+      // Area bebas relatif panggung: panel kecil tidak boleh tertutup
+      // panel kanan yang terbuka.
+      const free = this.freeRect();
+      const pw = Math.max(160, free.right - free.stageLeft);
+      const ph = Math.max(160, free.stageHeight);
       const f = this.floatPos;
-      f.w = Math.max(240, Math.min(f.w, pw - 16));
+      f.w = Math.max(240, Math.min(f.w, Math.max(240, pw - 16)));
       f.h = Math.max(160, Math.min(f.h, ph - 16));
-      f.x = Math.max(0, Math.min(f.x, pw - 80));
+      f.x = Math.max(0, Math.min(f.x, Math.max(0, pw - f.w)));
       f.y = Math.max(0, Math.min(f.y, ph - 48));
     };
     const apply = () => {
@@ -200,31 +304,46 @@ export class MediaUi {
   }
 
   /**
-   * Panel besar: tempat tetap (fixed) di tengah area bebas jendela —
-   * di bawah strip peserta, di atas toolbar. Ukuran mengikuti aspek
-   * sumber (proporsi tidak kepotong, video tetap object-fit: contain)
-   * dan selalu muat jendela, jadi bilah judul + tombol Perkecil selalu
-   * terjangkau. Dihitung ulang tiap applyStage/resize: hasilnya sama
-   * selama jendela & aspek sumber sama (tidak bergeser sendiri).
+   * Penuh/Sedang: tempat tetap (fixed) di area bebas jendela — peserta
+   * jadi strip kecil di sisi kanan (area lebar) atau di bawah presentasi
+   * (area sempit), toolbar tetap terlihat di bawah, panel kanan yang
+   * terbuka tidak menutupi presentasi. Ukuran mengikuti aspek sumber
+   * (proporsi tidak kepotong, video tetap object-fit: contain) dan
+   * selalu muat area bebas, jadi bilah judul + tombol ukuran selalu
+   * terjangkau. Dihitung ulang tiap applyStage/resize/panel berubah.
    */
   lockFixed() {
-    if (this.minimized) return;
-    const vw = window.innerWidth || this.stageParent.clientWidth || 1280;
-    const vh = window.innerHeight || this.stageParent.clientHeight || 800;
+    if (this.shareSize === 'kecil') return;
+    const free = this.freeRect();
+    const rail = this.updatePresentLayout(free);
     const barH = this.stageBar.offsetHeight || 42;
     const aspect = Math.min(3.5, Math.max(0.4,
       (this.stageVideo.videoWidth && this.stageVideo.videoHeight)
         ? this.stageVideo.videoWidth / this.stageVideo.videoHeight : 16 / 9));
-    const top = vh > 400 ? 70 : 8;
-    const bottom = vh > 400 ? 92 : 8;
-    const availW = Math.max(160, vw - 32);
-    const availH = Math.max(barH + 60, vh - top - bottom);
+    // Ruang untuk strip peserta + REC (hud-top): sisi kanan bila rail,
+    // baris di bawah presentasi bila sempit. Tanpa peserta/REC tidak
+    // perlu ruang cadangan.
+    const hudVisible = this.tileCount > 0 || this.rec.children.length > 0
+      || !this.audioBtn.classList.contains('hidden');
+    const reserveRight = rail && hudVisible ? 164 : 0;
+    const reserveStrip = !rail && hudVisible
+      ? (this.tileCount > 0 && !this.stripCollapsed ? 76 : 44) : 0;
+    const topPad = 8;
+    const bottomPad = free.height > 420 ? 92 : 56; // toolbar bawah
+    const minW = Math.min(160, Math.max(80, free.width - 16));
+    let availW = Math.max(minW, free.width - 16 - reserveRight);
+    let availH = Math.max(barH + 60, free.height - topPad - bottomPad - reserveStrip);
+    if (this.shareSize === 'sedang') {
+      availW = Math.min(availW, Math.max(320, free.width * 0.72));
+      availH = Math.min(availH, Math.max(240, free.height * 0.74));
+    }
     let w = availW;
     let hgt = w / aspect + barH;
-    if (hgt > availH) { hgt = availH; w = Math.max(160, (hgt - barH) * aspect); }
+    if (hgt > availH) { hgt = availH; w = Math.max(minW, (hgt - barH) * aspect); }
     if (w > availW) { w = availW; hgt = w / aspect + barH; }
-    const x = Math.max(8, Math.min((vw - w) / 2, Math.max(8, vw - w - 8)));
-    const y = Math.max(8, Math.min(top + (availH - hgt) / 2, Math.max(8, vh - hgt - 8)));
+    const areaW = Math.max(minW, free.width - 16 - reserveRight);
+    const x = free.left + 8 + Math.max(0, (areaW - w) / 2);
+    const y = free.top + topPad + Math.max(0, (availH - hgt) / 2);
     this.fixedPos = { x, y, w, h: hgt };
     this.applyFixed();
   }
@@ -250,23 +369,29 @@ export class MediaUi {
   }
 
   applyStage(fromToggle = false) {
+    this.minimized = this.shareSize === 'kecil';
     this.stageEl.classList.toggle('mini', this.minimized);
-    this.stageMin.textContent = this.minimized ? 'Perbesar' : 'Perkecil';
-    this.stageMin.title = this.minimized
-      ? 'Perbesar panel layar (terkunci di tempat tetap)'
-      : 'Perkecil panel layar (lalu bisa digeser)';
+    for (const size of ['penuh', 'sedang', 'kecil']) {
+      this.stageEl.classList.toggle(`size-${size}`, this.shareSize === size);
+      const b = this.sizeBtns[size];
+      if (b) {
+        b.classList.toggle('active', this.shareSize === size);
+        b.setAttribute('aria-pressed', String(this.shareSize === size));
+      }
+    }
     this.stageBar.title = this.minimized
       ? 'Seret: pindah · klik dua kali: posisi bawaan'
-      : 'Panel besar terkunci di tempat — Perkecil untuk menggeser';
+      : 'Presentasi terkunci di tempat — pilih Kecil untuk menggeser';
     if (!this.minimized) { this.lockFixed(); return; }
     if (this.fixedPos) this.unlockFixed();
+    this.updatePresentLayout(this.freeRect());
     if (this.floatPos && this.applyFloat) {
       if (fromToggle) {
-        // Perkecil/Perbesar saat melayang: ubah ukuran, posisi tetap.
-        const pw = this.stageParent.clientWidth || window.innerWidth;
-        const ph = this.stageParent.clientHeight || window.innerHeight;
-        this.floatPos.w = this.minimized ? 320 : Math.min(960, pw - 32);
-        this.floatPos.h = this.minimized ? 220 : Math.min(620, ph - 140);
+        // Beralih ke Kecil saat melayang: ukuran pratinjau, posisi tetap
+        // (lalu dijepit ke area bebas oleh applyFloat).
+        const free = this.freeRect();
+        this.floatPos.w = Math.min(320, Math.max(240, free.width - 16));
+        this.floatPos.h = 220;
         try { localStorage.setItem('hs_share_float', JSON.stringify(this.floatPos)); } catch { /* abaikan */ }
       }
       this.applyFloat();
@@ -284,6 +409,10 @@ export class MediaUi {
       let saved = null;
       try { saved = localStorage.getItem(this.stripKey()); } catch { /* abaikan */ }
       this.setStripCollapsed(saved === '1');
+      let savedSize = null;
+      try { savedSize = localStorage.getItem(this.shareSizeKey()); } catch { /* abaikan */ }
+      this.savedShareSize = ['penuh', 'sedang', 'kecil'].includes(savedSize) ? savedSize : 'penuh';
+      if (this.stageId == null) this.shareSize = this.savedShareSize;
     }
     this.audioBtn.classList.toggle('hidden', !state.audioBlocked || !peers.length);
 
@@ -339,6 +468,7 @@ export class MediaUi {
       setVideo(t.video, w.track);
       t.label.textContent = `${micIcon(w.mic)} ${w.name}`;
     }
+    this.tileCount = want.size;
     this.strip.classList.toggle('hidden', want.size === 0);
     this.mediaBar.classList.toggle('hidden', want.size === 0);
 
@@ -347,19 +477,27 @@ export class MediaUi {
     if (me.screen) sharers.push({ id: me.id, name: 'Kamu', track: me.screen.getVideoTracks()[0] || null, mine: true });
     for (const p of peers) if (p.screen) sharers.push({ id: p.id, name: p.name, track: p.screenStream ? p.screenStream.getVideoTracks()[0] || null : null });
     if (!sharers.length) {
+      // Presentasi berakhir: kembali ke kantor 3D normal, tidak ada sisa
+      // tata letak presentasi (kelas presenting/strip sisi-bawah/inset).
       if (this.fixedPos) this.unlockFixed();
       this.stageEl.classList.add('hidden');
+      this.stageParent.classList.remove('presenting', 'present-rail', 'present-bottom');
+      this.panelInset = 0;
+      const st = this.stageParent.style;
+      if (st && st.setProperty) st.setProperty('--present-panel-inset', '0px');
       setVideo(this.stageVideo, null);
       this.stageId = null;
       return;
     }
     if (!sharers.some((s) => s.id === this.stageId)) {
       this.stageId = sharers[0].id;
-      // Layarmu sendiri tampil sebagai pratinjau kecil di pojok: panggung besar
-      // menutupi avatar, lantai, minimap, dan joystick, sehingga pembagi layar
-      // tidak bisa (dan tidak terlihat) berjalan keluar. Penonton tetap mendapat
-      // panggung besar. "Perbesar" tetap tersedia.
-      this.minimized = !!sharers[0].mine;
+      // Layarmu sendiri tampil sebagai pratinjau Kecil di pojok: presentasi
+      // besar menutupi avatar, lantai, minimap, dan joystick, sehingga
+      // pembagi layar tidak bisa (dan tidak terlihat) berjalan keluar.
+      // Pilihan ukuran tersimpan tidak ditimpa; Penuh/Sedang tetap bisa
+      // dipilih manual. Penonton memakai ukuran tersimpan (bawaan Penuh).
+      this.shareSize = sharers[0].mine ? 'kecil' : this.savedShareSize;
+      this.minimized = this.shareSize === 'kecil';
       // Panel kecil jangan mewarisi ukuran besar dari posisi melayang lama.
       if (this.minimized && this.floatPos) {
         this.floatPos.w = Math.min(this.floatPos.w, 320);

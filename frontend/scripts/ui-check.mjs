@@ -190,12 +190,14 @@ ok(tiles.length === 3 && tiles.filter((x) => x.classList.contains('cam')).length
 ok(tiles.some((x) => x.textContent.includes('🔇 Moona')) && tiles.some((x) => x.classList.contains('pending')), 'ikon mute terlihat; peer yang masih menyambung ditandai');
 ok(!mui.stageEl.classList.contains('hidden') && mui.stageTitle.textContent.includes('Moona') && mui.stageVideo.srcObject.getVideoTracks()[0] === scrB.getVideoTracks()[0], 'panggung besar menampilkan layar Moona');
 ok(mui.fixedPos && mui.stageEl.classList.contains('fixed-locked') && mui.stageEl.style.position === 'fixed'
-  && mui.stageMin.textContent === 'Perkecil' && !byText(mui.stageEl, 'Kunci') && !byText(mui.stageEl, 'Lepas'),
-  'panel share diperbesar = terkunci di tempat tetap, tanpa tombol Kunci/Lepas');
+  && mui.shareSize === 'penuh' && mui.sizeBtns.penuh.classList.contains('active')
+  && ['Penuh', 'Sedang', 'Kecil'].every((t) => byText(mui.stageEl, t))
+  && !byText(mui.stageEl, 'Kunci') && !byText(mui.stageEl, 'Lepas'),
+  'presentasi penonton bawaan Penuh terkunci di tempat tetap, tombol Penuh/Sedang/Kecil tampil');
 ok(mui.fixedPos.x >= 8 && mui.fixedPos.y >= 8
   && mui.fixedPos.x + mui.fixedPos.w <= 1280 - 8 && mui.fixedPos.y + mui.fixedPos.h <= 800 - 8
   && Math.abs((mui.fixedPos.h - 42) / mui.fixedPos.w - 9 / 16) < 0.02,
-  'panel besar muat jendela (Perkecil terjangkau) dan proporsi 16:9 tidak kepotong');
+  'presentasi Penuh muat jendela (tombol ukuran terjangkau) dan proporsi 16:9 tidak kepotong');
 ok(mui.stageStop.classList.contains('hidden'), 'tombol "Berhenti berbagi" hanya untuk presenter');
 const badges = mui.rec.querySelectorAll('.rec-badge');
 ok(badges.length === 2 && badges[1].textContent.includes('REC · Moona'), 'badge REC pendek: kamu + Moona');
@@ -216,23 +218,102 @@ mui.setSpeaking(new Set(), 1);
 ok(mui.speakingChip.classList.contains('hidden'), 'tidak ada yang bicara: indikator kecil hilang');
 mui.stripToggle.click();
 ok(!mui.strip.classList.contains('collapsed') && localStorage.getItem('hs_media_strip_collapsed_1') === '0', 'strip peserta dibuka lagi dan pilihan tersimpan');
+// Ukuran presentasi Penuh/Sedang/Kecil ala Meet: strip peserta di sisi
+// (area lebar) atau bawah (area sempit), panel kanan tidak menutupi,
+// pilihan tersimpan per pengguna, PiP + REC Simpan terjangkau di semua ukuran.
+const sizeBtn = (t) => byText(mui.sizeSeg, t);
+const rect = (w, h, left = 0, top = 0) => () => ({ left, top, width: w, height: h, right: left + w, bottom: top + h });
+stage.getBoundingClientRect = rect(1280, 800);
+mui.applyStage();
+ok(stage.classList.contains('presenting') && stage.classList.contains('present-rail')
+  && mui.fixedPos.w >= 1000 && mui.fixedPos.x + mui.fixedPos.w <= 1280 - 164,
+  `Penuh area lebar: presentasi besar (${Math.round(mui.fixedPos.w)}px), strip peserta di sisi kanan`);
+const penuhW = mui.fixedPos.w;
+sizeBtn('Sedang').click();
+ok(mui.shareSize === 'sedang' && mui.fixedPos && mui.stageEl.classList.contains('fixed-locked')
+  && mui.fixedPos.w < penuhW && mui.fixedPos.x > 8
+  && localStorage.getItem('hs_share_size_1') === 'sedang'
+  && byText(mui.stageEl, 'PiP') && byText(mui.rec, '⏹ Simpan'),
+  'Sedang: lebih kecil, di tengah, terkunci, tersimpan per pengguna, PiP + Simpan terjangkau');
+// Panel kanan terbuka menimpa panggung (mobile): presentasi menyempit.
+app.classList.add('app');
+const fakePanel = new Element('aside');
+fakePanel.className = 'panel';
+fakePanel.getBoundingClientRect = rect(340, 800, 940, 0);
+app.append(fakePanel);
+sizeBtn('Penuh').click();
+ok(mui.panelInset === 340 && mui.fixedPos.x + mui.fixedPos.w <= 940,
+  `panel kanan terbuka: presentasi menyempit, tidak tertutup panel (tepi kanan ${Math.round(mui.fixedPos.x + mui.fixedPos.w)} <= 940)`);
+app.classList.add('panel-min');
+mui.applyStage();
+ok(mui.panelInset === 0 && mui.fixedPos.w >= 1000, 'panel diciutkan: presentasi kembali melebar');
+app.classList.remove('panel-min', 'app');
+fakePanel.remove();
+sizeBtn('Kecil').click();
+ok(mui.shareSize === 'kecil' && mui.stageEl.classList.contains('mini') && !mui.fixedPos
+  && !stage.classList.contains('present-rail') && !stage.classList.contains('present-bottom')
+  && localStorage.getItem('hs_share_size_1') === 'kecil'
+  && byText(mui.stageEl, 'PiP') && byText(mui.rec, '⏹ Simpan'),
+  'Kecil: melayang bebas diseret, strip kembali normal, PiP + Simpan terjangkau');
+// Viewport sempit: strip di bawah, tidak menutupi presentasi.
+window.innerWidth = 390; window.innerHeight = 700;
+stage.getBoundingClientRect = rect(390, 700);
+sizeBtn('Penuh').click();
+ok(stage.classList.contains('present-bottom') && mui.fixedPos.x >= 8
+  && mui.fixedPos.x + mui.fixedPos.w <= 390 - 8
+  && mui.fixedPos.y + mui.fixedPos.h <= 700 - 92 - 76
+  && ['Penuh', 'Sedang', 'Kecil'].every((t) => byText(mui.stageEl, t)),
+  'viewport sempit: presentasi menyesuaikan, strip peserta di bawah tidak menutupi, tombol ukuran terjangkau');
+window.innerWidth = 1280; window.innerHeight = 800;
+stage.getBoundingClientRect = rect(1280, 800);
+mui.applyStage();
+// Pilihan ukuran bertahan untuk pengguna yang sama, tidak bocor ke pengguna lain.
+sizeBtn('Sedang').click();
+const stageSize = new Element('main');
+document.body.append(stageSize);
+stageSize.getBoundingClientRect = rect(1280, 800);
+const muiSize = new MediaUi(stageSize, { onStopShare: () => {}, onStopRecord: () => {}, onResumeAudio: () => {}, focusScene: () => {} });
+muiSize.render(state());
+ok(muiSize.shareSize === 'sedang' && muiSize.fixedPos, 'sesi baru pengguna sama: ukuran Sedang tersimpan dipakai lagi');
+muiSize.render(state({ me: { id: 9 }, peers: [] }));
+muiSize.render(state({ me: { id: 9 }, peers: [state().peers[0]] }));
+ok(muiSize.shareSize === 'penuh', 'pengguna lain tanpa pilihan tersimpan: bawaan Penuh');
+sizeBtn('Penuh').click();
 mui.render(state({ me: { screen: new FakeStream([new FakeTrack('video')]) } }));
 ok(mui.stageTabs.querySelectorAll('button').length === 2, 'dua presenter berdekatan (area terbuka) → tab pilihan layar');
-mui.stageMin.click();
+sizeBtn('Kecil').click();
 ok(mui.stageEl.classList.contains('mini') && !mui.fixedPos && !mui.stageEl.classList.contains('fixed-locked')
-  && mui.stageEl.style.position === '' && mui.stageMin.textContent === 'Perbesar',
-  'panel kecil tidak terkunci: bebas digeser/diubah ukuran');
-mui.stageMin.click();
+  && mui.stageEl.style.position === '' && mui.sizeBtns.kecil.classList.contains('active'),
+  'Kecil tidak terkunci: bebas digeser/diubah ukuran');
+sizeBtn('Penuh').click();
 ok(!mui.stageEl.classList.contains('mini') && mui.fixedPos && mui.stageEl.classList.contains('fixed-locked'),
-  'diperbesar lagi = terkunci lagi di tempat tetap');
-mui.stageMin.click();
-ok(mui.stageEl.classList.contains('mini') && !mui.fixedPos, 'perkecil lagi selalu bisa: panel tidak pernah nyangkut terkunci');
-mui.stageMin.click();
-ok(!mui.stageEl.classList.contains('mini') && mui.fixedPos, 'perbesar-perkecil berulang tetap konsisten');
+  'Penuh lagi = terkunci lagi di tempat tetap');
+sizeBtn('Kecil').click();
+ok(mui.stageEl.classList.contains('mini') && !mui.fixedPos, 'Kecil lagi selalu bisa: panel tidak pernah nyangkut terkunci');
+sizeBtn('Sedang').click();
+ok(!mui.stageEl.classList.contains('mini') && mui.fixedPos && mui.shareSize === 'sedang',
+  'ganti ukuran berulang tetap konsisten');
 const scene = mui.recordingScene('Ruang Meeting Besar');
 ok(scene.screen && scene.cams.length === 3, 'recordingScene: layar + 3 kartu peserta');
 mui.render(state({ peers: [], me: { camTrack: null, recordingSecs: null }, audioBlocked: false }));
 ok(mui.stageEl.classList.contains('hidden') && mui.strip.classList.contains('hidden') && !mui.rec.children.length, 'tanpa peer & media: strip, panggung, REC tersembunyi');
+ok(!stage.classList.contains('presenting') && !stage.classList.contains('present-rail')
+  && !stage.classList.contains('present-bottom') && mui.panelInset === 0,
+  'presentasi berakhir: tata letak presentasi bersih, kembali ke kantor 3D normal');
+// Presenter sendiri: pratinjau Kecil bawaan (bisa tetap berjalan), pilihan
+// ukuran tersimpan tidak ditimpa, Penuh tetap bisa dipilih manual.
+sizeBtn('Penuh').click();
+mui.render(state({ me: { screen: new FakeStream([new FakeTrack('video')]) }, peers: [{ id: 3, name: 'Budi', mic: true, cam: false, screen: false, recording: false, main: null, screenStream: null, conn: 'connected' }] }));
+ok(mui.shareSize === 'kecil' && mui.stageEl.classList.contains('mini') && !mui.fixedPos
+  && !mui.stageStop.classList.contains('hidden')
+  && localStorage.getItem('hs_share_size_1') === 'penuh',
+  'layar sendiri mulai sebagai pratinjau Kecil, pilihan tersimpan Penuh tidak ditimpa');
+sizeBtn('Penuh').click();
+ok(mui.shareSize === 'penuh' && mui.fixedPos && mui.stageEl.classList.contains('fixed-locked'),
+  'presenter sendiri tetap bisa memilih Penuh manual');
+mui.render(state({ peers: [], me: { camTrack: null, recordingSecs: null, screen: null }, audioBlocked: false }));
+ok(mui.stageEl.classList.contains('hidden') && !stage.classList.contains('presenting'),
+  'berhenti berbagi: panggung hilang, tidak ada sisa layout');
 
 ok(canRecord(), 'canRecord() dengan MediaRecorder + captureStream + AudioContext');
 ok(recordCanvasSize(1920, 1080).h === 1080 && recordCanvasSize(2560, 1440).h === 1080 && recordCanvasSize(1600, 900).h === 900 && recordCanvasSize(640, 360).h === 720 && recordCanvasSize(0, 0).h === 1080, 'kanvas record mengikuti sumber sampai 1080p, tidak turun 720p bila sumber lebih tinggi');

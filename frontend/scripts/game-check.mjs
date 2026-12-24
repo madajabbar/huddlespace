@@ -205,14 +205,19 @@ console.log('\n2) Berbagi layar & REC');
 B.send({ t: 'share', on: true, stream: 'layar-bot' });
 ok(await waitFor(() => game.players.get(B.id)?.flags.screen && !game.mediaUi.stageEl.classList.contains('hidden')), 'bot berbagi layar → panggung besar muncul di klien');
 ok(game.mediaUi.stageTitle.textContent.includes(bName), 'judul panggung menyebut presenter');
-ok(game.mediaUi.fixedPos && game.mediaUi.stageEl.classList.contains('fixed-locked'),
-  'panel share besar terkunci di tempat tetap (tanpa tombol Kunci/Lepas)');
-game.mediaUi.stageMin.click();
+ok(game.mediaUi.fixedPos && game.mediaUi.stageEl.classList.contains('fixed-locked')
+  && game.mediaUi.shareSize === 'penuh' && game.stage.classList.contains('presenting'),
+  'presentasi penonton Penuh terkunci di tempat tetap, tata letak presentasi aktif');
+game.mediaUi.sizeBtns.kecil.click();
 ok(game.mediaUi.stageEl.classList.contains('mini') && !game.mediaUi.fixedPos,
-  'Perkecil → panel kecil bebas digeser');
-game.mediaUi.stageMin.click();
-ok(!game.mediaUi.stageEl.classList.contains('mini') && game.mediaUi.fixedPos,
-  'Perbesar → terkunci lagi di tempat tetap');
+  'Kecil → panel kecil bebas digeser');
+game.mediaUi.sizeBtns.sedang.click();
+ok(!game.mediaUi.stageEl.classList.contains('mini') && game.mediaUi.fixedPos
+  && game.mediaUi.shareSize === 'sedang',
+  'Sedang → terkunci lagi di tempat tetap');
+game.mediaUi.sizeBtns.penuh.click();
+ok(game.mediaUi.shareSize === 'penuh' && game.mediaUi.fixedPos,
+  'Penuh → presentasi besar terkunci');
 await game.toggleShare();
 ok(displayCalls === 0 && toastText().includes('satu presenter per space'), 'klien tidak bisa ikut berbagi (satu presenter per space)');
 B.send({ t: 'record', on: true });
