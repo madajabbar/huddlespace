@@ -101,6 +101,12 @@ const norm = normalizeToolbarPrefs({ minimized: true, hidden: ['mic', 'cam', 'lo
 ok(norm.minimized && norm.hidden.join(',') === 'game', 'normalizeToolbarPrefs: Mic/Kamera/Keluar/Admin(non-admin)/id asing tidak bisa disembunyikan');
 ok(normalizeToolbarPrefs({ hidden: ['admin'] }, true).hidden.join(',') === 'admin', 'normalizeToolbarPrefs: Admin boleh disembunyikan oleh admin');
 ok(tb.settingsMenu.querySelectorAll('.toolbar-setting').length === 16, 'panel Atur toolbar: 16 baris untuk admin');
+ok(tb.settingsMenu.querySelector('.toolbar-settings-list')
+  && tb.settingsMenu.querySelectorAll('.toolbar-setting-note').length === 3,
+  'panel Atur toolbar: daftar bisa digulir, Mic/Kamera/Keluar berketerangan Selalu tampil');
+tb.settingsMenu.classList.remove('hidden');
+tb.settingsMenu.querySelector('.toolbar-settings-close').click();
+ok(tb.settingsMenu.classList.contains('hidden'), 'panel Atur toolbar: tombol × menutup panel');
 const micSetting = tb.settingsMenu.querySelector('input[data-tool-setting="mic"]');
 ok(micSetting.disabled && micSetting.checked && tb.settingsMenu.textContent.includes('Selalu tampil'), 'saklar Mic nonaktif + keterangan "Selalu tampil"');
 ok(tb.setToolVisible('mic', false) === false && tb.setToolVisible('logout', false) === false

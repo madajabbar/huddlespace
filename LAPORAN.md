@@ -1912,3 +1912,30 @@ sama sebelum mulai, jadi tidak ada rekaman lokal tanpa badge.
   termasuk klik Record bukan presenter ditolak dan presenter merekam.
 - Belum terverifikasi di browser sungguhan: minimap orang jauh bergerak
   berkala 1 detik, dan reconnect otomatis setelah overflow antrean.
+
+## Perbaikan panel Atur toolbar (24 Des 2026)
+
+Screenshot Mada menunjukkan panel Atur toolbar menutupi hampir seluruh
+layar, bagian bawahnya bertabrakan dengan toolbar (Admin/Keluar dobel),
+label Emote/Joget berkotak abu-abu, dan "Selalu tampil" Keluar terpotong.
+Akar masalah: panel memakai grid tanpa baris fleksibel, jadi daftar 16
+baris meluber melewati max-height panel dan tumpah ke bawah menimpa
+toolbar; kotak abu-abu adalah seleksi teks pada label.
+
+Perbaikan: panel Atur toolbar jadi kolom fleksibel — kepala (judul +
+tombol ×) dan kaki (Kembalikan bawaan/Selesai) tetap, daftar tombol
+digulir di dalam panel; tinggi dibatasi `min(560px, 100dvh - 112px)`
+sehingga tidak keluar viewport dan tidak menutupi toolbar; lebar
+dibatasi viewport; baris Keluar tampil utuh di dalam daftar seperti
+Mic/Kamera; label konsisten tanpa seleksi teks; viewport pendek
+menyembunyikan petunjuk dan memadatkan baris. Panel sejenis diperiksa:
+menu Emote dibatasi tinggi + bisa digulir + lebar viewport, menu Status
+ikut batas tinggi menu, modal Admin/Avatar/Perangkat memakai
+`100dvh` dan gulir internal yang sudah ada.
+
+Verifikasi: `npm run build` lolos; smoke + `ui-check` terhadap server
+data sementara port 8799 lolos penuh, termasuk cek baru daftar bisa
+digulir, tiga keterangan "Selalu tampil", dan tombol × menutup panel.
+Belum terverifikasi visual di browser sungguhan — bukti pertama Mada
+setelah deploy: buka Atur toolbar, daftar harus tergulir di dalam panel
+dan toolbar di bawahnya tetap terlihat utuh.

@@ -250,8 +250,13 @@ export class Toolbar {
     reset.addEventListener('click', () => this.resetPrefs());
     const done = h('button', { class: 'toolbar-settings-done' }, 'Selesai');
     done.addEventListener('click', () => { this.closeMenus(); this.focusScene(); });
+    const closeBtn = h('button', {
+      class: 'toolbar-settings-close', title: 'Tutup', 'aria-label': 'Tutup panel Atur toolbar',
+    }, '×');
+    closeBtn.addEventListener('click', () => { this.closeMenus(); this.focusScene(); });
     const menu = h('div', { class: 'menu toolbar-settings glass hidden' },
-      h('div', { class: 'menu-title' }, 'Atur toolbar'),
+      h('div', { class: 'toolbar-settings-head' },
+        h('div', { class: 'menu-title' }, 'Atur toolbar'), closeBtn),
       h('div', { class: 'toolbar-settings-hint' }, 'Pilih tombol yang tampil. Pilihan tersimpan untuk akunmu.'),
       h('div', { class: 'toolbar-settings-list' }, ...rows),
       h('div', { class: 'toolbar-settings-foot' }, reset, done));
