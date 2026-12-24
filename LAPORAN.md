@@ -2064,3 +2064,146 @@ Space lagi (double jump), F (backflip), X (selebrasi), G (lambai),
 Z (joget), Q (gerakan + emote), duduk di kursi; model harus mengikuti
 semuanya dan kembali jalan/idle sesudahnya.
 
+
+## Feedback Tiffany: share fixed, tombol Ke Meja, colek dibalik (24 Des 2026)
+
+Tiga feedback Tiffany lewat Mada 24 Des 2026 17:06 WIB, dikerjakan
+Moona di laptop. Backend tidak disentuh; constraint kamera
+`getUserMedia` tidak disentuh.
+
+### 1) Share screen diperbesar = tempat tetap (fixed)
+
+- Panel share yang **diperbesar sekarang selalu terkunci di tempat
+  tetap**: `position: fixed` di tengah area bebas jendela (di bawah
+  strip peserta, di atas toolbar), tidak bisa diseret dan tidak bisa
+  diubah ukurannya, dan tidak bergeser saat panel kanan dibuka.
+  Tombol **📌 Kunci / 🔓 Lepas dihapus** — tidak ada lagi keadaan
+  antara.
+- **Perkecil** → panel kecil bebas diseret (bilah judul) dan diubah
+  ukurannya (pojok kanan bawah), klik dua kali bilah judul kembali ke
+  posisi bawaan seperti sebelumnya. **Perbesar** → terkunci lagi.
+- Ukuran panel besar mengikuti aspek sumber (video tetap
+  `object-fit: contain`, proporsi tidak kepotong — perbaikan Johan
+  tidak regresi) dan selalu muat jendela, termasuk setelah jendela
+  diubah ukurannya (dihitung ulang saat resize), jadi tombol
+  **Perkecil selalu terjangkau** dan panel tidak bisa nyangkut.
+  Panel kecil tidak mewarisi ukuran besar dari posisi melayang lama.
+  PiP tetap. Tooltip bilah judul/tombol Perkecil-Perbesar menjelaskan
+  perilaku ini. Layar sendiri tetap tampil kecil dulu untuk presenter.
+
+### 2) Tombol "Ke Meja" yang terlihat
+
+- Toolbar punya tombol **🪑 Ke Meja** (setelah Kunci) dengan perilaku
+  persis Ctrl+D: jalan otomatis ke meja claim sendiri lalu langsung
+  duduk; belum claim → toast cara claim (C); kursi dipakai orang lain
+  → berhenti di dekat meja dan toast menyebut pemakainya. Wording
+  toast diperbarui menyebut tombol Ke Meja / Ctrl+D.
+- Ikut **Atur toolbar**: bisa ditampil-sembunyikan, tersimpan per
+  pengguna (`hs_toolbar_<id>`), panel Atur toolbar sekarang 17 baris
+  untuk admin / 16 untuk non-admin dan daftarnya tetap digulir di
+  dalam panel (perbaikan 24 Des tidak regresi). Mic/Kamera/Keluar
+  tetap selalu tampil; toolbar diciutkan (⌄/pegangan) tidak berubah.
+
+### 3) Colek dibalik: pengirim yang menyamperin
+
+- Sekarang **pengirim colek yang berjalan otomatis** ke dekat
+  penerima (pathfinding + mengikuti bila penerima berpindah, sama
+  seperti mekanisme lama). Penerima tetap di tempat, dapat popup
+  pojok kiri bawah "👉 X mencolekmu — dia menyamperin kamu…" + bunyi
+  colek dua nada. Jalan pengirim dimulai dari gema pesan `poke` dari
+  server, jadi colek yang ditolak cooldown tidak membuat pengirim
+  jalan. **WASD/joystick/klik membatalkan.**
+- Pintu ruangan terkunci **tidak ditembus**: bila penerima di ruangan
+  terkunci (pengirim di luar) pengirim tidak jalan dan dapat toast
+  menyebut ruangannya + saran ketuk (K); bila penerima masuk ruangan
+  terkunci / naik podium di tengah jalan, pengirim berhenti dengan
+  toast. Penerima yang sedang **presentasi di podium** (podium/toa)
+  tidak diganggu: toast, pengirim tidak jalan. Teks popup penerima
+  jujur mengikuti itu (tanpa "dia menyamperin kamu" bila pengirim
+  memang terhalang/berkendara/presentasi).
+- Wave **G** + bunyi "ting" tetap hanya space yang sama; animasi
+  lambaian pengirim colek tetap seperti sebelumnya. Tooltip tombol
+  Colek di popup profil, petunjuk panel WASD, dan README diperbarui.
+
+### Keputusan mandiri
+
+- Tempat tetap panel besar = tengah area bebas (bukan posisi terakhir
+  panel kecil), supaya "fixed place" benar-benar sama setiap kali
+  diperbesar; posisi panel kecil yang pernah digeser tetap diingat
+  untuk keadaan kecil.
+- Pengirim yang sendiri sedang presentasi di podium/toa atau
+  berkendara tidak meninggalkan podium/kendaraan karena colek
+  (toast dilewati) — cerminan aturan anti-ganggu lama. Pengirim di
+  ruangan terkunci bersama orang lain boleh keluar menyamperin,
+  karena itu pilihannya sendiri.
+- Notice server "Kamu mencolek X 👋" tidak diubah (backend tidak
+  disentuh), jadi tidak ada janji "menyamperin" yang bertabrakan
+  dengan toast terhalang.
+
+### Verifikasi
+
+Server uji lokal data sementara terpisah (port 8799,
+`GR_DATA_DIR` di folder Temp, bukan data produksi/kantor):
+
+- `cd frontend && npm run build` lolos (JS 883,63 kB / gzip
+  239,40 kB, CSS 40,47 kB / gzip 9,42 kB).
+- `node scripts/smoke.mjs http://127.0.0.1:8799 kode-lokal-uji --tour`
+  **SEMUA PEMERIKSAAN LOLOS**.
+- `node frontend/scripts/ui-check.mjs …` **SEMUA PEMERIKSAAN UI
+  LOLOS**, termasuk cek baru: tombol Ke Meja → `on.desk()`, Atur
+  toolbar 17 baris admin, Ke Meja bisa disembunyikan + tersimpan,
+  panel share besar terkunci fixed tanpa tombol Kunci/Lepas, muat
+  jendela 1280×800 dengan proporsi 16:9, kecil tidak terkunci,
+  perbesar-perkecil berulang tidak nyangkut.
+- `node frontend/scripts/game-check.mjs …` **SEMUA PEMERIKSAAN
+  KLIEN LOLOS**, termasuk bagian baru "8) Ke Meja + colek dibalik":
+  Ke Meja sebelum claim → toast cara claim; claim lalu tombol Ke
+  Meja → pulang + duduk; kursi dipakai bot → berhenti di dekat meja
+  + toast pemakai; colek → pengirim jalan sampai dekat penerima,
+  penerima diam; bot mencolek klien → popup "dia menyamperin kamu",
+  klien tidak jalan; WASD membatalkan; colek ke ruangan terkunci
+  dan ke podium → toast, pengirim tidak jalan. Panel share besar/
+  kecil juga dicek di klien asli pada bagian berbagi layar.
+- Backend tidak disentuh, jadi `cargo test`/clippy/fmt tidak
+  dijalankan untuk perubahan ini (server uji memakai binary debug
+  yang dibangun `cargo run` dari kode yang sama).
+
+### Cara menjalankan / deploy
+
+Di server kantor seperti biasa (tab terbuka auto-refresh versi):
+
+```bash
+git pull
+docker compose up -d --build
+```
+
+Jangan `docker compose down -v` (volume data kantor).
+
+### Checklist manual untuk Mada + Tiffany (setelah deploy)
+
+- [ ] Orang lain share layar → panel besar muncul terkunci di
+  tengah, coba seret bilah judulnya: tidak bergerak. Perkecil →
+  panel kecil bisa digeser/diubah ukuran. Perbesar → kembali
+  terkunci di tempat yang sama. Buka/tutup panel kanan saat besar:
+  panel tidak bergeser. PiP tetap jalan.
+- [ ] Klik tombol **🪑 Ke Meja** dari jauh → avatar pulang dan duduk
+  di kursi sendiri. Akun tanpa claim → toast cara claim. Minta
+  orang duduk di kursimu → Ke Meja berhenti di dekat meja, toast
+  menyebut pemakainya. ⋯ Atur toolbar → matikan Ke Meja → tombol
+  hilang dan bertahan setelah reload; nyalakan lagi.
+- [ ] Colek Tiffany dari popup profilnya → **avatar Mada** yang
+  jalan menyamperin dia, dia tetap di tempat dan dapat popup +
+  bunyi dua nada. Di tengah jalan tekan WASD → berhenti. Colek
+  orang di ruangan terkunci → toast, tidak menembus pintu. Colek
+  orang di podium presentasi → toast dilewati. G tetap melambai
+  hanya ke space yang sama.
+
+### Belum terverifikasi
+
+- Visual/rasa di browser sungguhan belum dilihat (tanpa browser
+  automation): posisi persis panel besar terhadap strip peserta,
+  panel kanan, dan toolbar di ukuran jendela kantor; panel kecil
+  hasil seretan; tombol Ke Meja di toolbar sempit/HP.
+- Dua orang sungguhan belum dicoba: bunyi/popup colek di sisi
+  penerima, rasa jalan pengirim menyamperin (termasuk penerima yang
+  ikut bergerak), dan share layar asli dengan aspek bukan 16:9.

@@ -720,12 +720,11 @@ canvas.boxing { cursor: crosshair; }
 .screen-stage .video-wrap{background:#000}
 .screen-stage .bar{cursor:move;touch-action:none;user-select:none}
 .screen-stage .bar button{cursor:pointer}
-/* Mode fixed: panel besar terkunci di posisi jendela, tidak bergeser
-   saat panel kanan/jendela lain berubah; lepas lewat tombol Lepas. */
+/* Panel besar = tempat tetap (fixed): tidak bisa digeser/diubah ukuran,
+   tidak bergeser saat panel kanan dibuka. Perkecil untuk menggeser. */
 .screen-stage.fixed-locked{position:fixed;z-index:60;box-shadow:0 18px 50px rgba(0,0,0,.55)}
 .screen-stage.fixed-locked .bar{cursor:default}
 .screen-stage.fixed-locked .stage-resize{display:none}
-.screen-stage .bar .pin-on{background:var(--brass);color:var(--walnut-900);border-color:#9c7430}
 .stage-resize{position:absolute;right:0;bottom:0;width:22px;height:22px;cursor:nwse-resize;touch-action:none;z-index:3;background:linear-gradient(135deg,transparent 55%,rgba(247,236,217,.55) 56%,rgba(247,236,217,.55) 65%,transparent 66%,transparent 78%,rgba(247,236,217,.55) 79%)}
 
 .body-thumb{object-fit:contain;background:rgba(255,255,255,.08)}

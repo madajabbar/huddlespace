@@ -72,9 +72,9 @@ const calls = [];
 const rec = (name) => (...a) => calls.push([name, ...a]);
 const tb = new Toolbar(stage, {
   emotes: world.emotes, isAdmin: true, userId: 42, focusScene: () => {},
-  on: Object.fromEntries(['mic', 'cam', 'share', 'record', 'lock', 'gesture', 'wave', 'emote', 'dance', 'toa', 'status', 'mediashare', 'games', 'avatar', 'devices', 'admin', 'logout'].map((k) => [k, rec(k)])),
+  on: Object.fromEntries(['mic', 'cam', 'share', 'record', 'lock', 'desk', 'gesture', 'wave', 'emote', 'dance', 'toa', 'status', 'mediashare', 'games', 'avatar', 'devices', 'admin', 'logout'].map((k) => [k, rec(k)])),
 });
-for (const [label, name] of [['Mic', 'mic'], ['Kamera', 'cam'], ['Share', 'share'], ['Record', 'record'], ['Kunci', 'lock']]) {
+for (const [label, name] of [['Mic', 'mic'], ['Kamera', 'cam'], ['Share', 'share'], ['Record', 'record'], ['Kunci', 'lock'], ['Ke Meja', 'desk']]) {
   calls.length = 0;
   const b = tb.wrap.querySelectorAll('button').find((bb) => bb.querySelector('.lbl') && bb.querySelector('.lbl').textContent === label);
   if (b) b.click();
@@ -100,7 +100,7 @@ tb.setDancing(true);
 const norm = normalizeToolbarPrefs({ minimized: true, hidden: ['mic', 'cam', 'logout', 'game', 'bogus', 'admin', 'game'] }, false);
 ok(norm.minimized && norm.hidden.join(',') === 'game', 'normalizeToolbarPrefs: Mic/Kamera/Keluar/Admin(non-admin)/id asing tidak bisa disembunyikan');
 ok(normalizeToolbarPrefs({ hidden: ['admin'] }, true).hidden.join(',') === 'admin', 'normalizeToolbarPrefs: Admin boleh disembunyikan oleh admin');
-ok(tb.settingsMenu.querySelectorAll('.toolbar-setting').length === 16, 'panel Atur toolbar: 16 baris untuk admin');
+ok(tb.settingsMenu.querySelectorAll('.toolbar-setting').length === 17, 'panel Atur toolbar: 17 baris untuk admin (termasuk Ke Meja)');
 ok(tb.settingsMenu.querySelector('.toolbar-settings-list')
   && tb.settingsMenu.querySelectorAll('.toolbar-setting-note').length === 3,
   'panel Atur toolbar: daftar bisa digulir, Mic/Kamera/Keluar berketerangan Selalu tampil');
@@ -117,6 +117,15 @@ gameSetting.checked = false;
 gameSetting.dispatchEvent(mkEvent('change'));
 ok(tb.gameBtn.classList.contains('tool-hidden'), 'saklar Game dimatikan → tombol Game langsung hilang tanpa reload');
 ok(JSON.parse(localStorage.getItem('hs_toolbar_42')).hidden.includes('game'), 'pilihan tombol tersimpan per pengguna (hs_toolbar_42)');
+ok(normalizeToolbarPrefs({ hidden: ['desk'] }, false).hidden.join(',') === 'desk'
+  && tb.settingsMenu.querySelector('input[data-tool-setting="desk"]'),
+  'Ke Meja ikut daftar Atur toolbar dan boleh disembunyikan');
+tb.setToolVisible('desk', false);
+ok(tb.deskBtn.classList.contains('tool-hidden')
+  && JSON.parse(localStorage.getItem('hs_toolbar_42')).hidden.includes('desk'),
+  'Ke Meja disembunyikan lewat Atur toolbar + tersimpan per pengguna');
+tb.setToolVisible('desk', true);
+ok(!tb.deskBtn.classList.contains('tool-hidden'), 'Ke Meja dimunculkan lagi');
 tb.toggleEmotes();
 ok(!tb.emoteMenu.classList.contains('hidden'), 'menu Emote terbuka sebelum tombolnya disembunyikan');
 tb.setToolVisible('emote', false);
@@ -155,12 +164,13 @@ tb2.resetPrefs();
 const stage3 = new Element('main');
 document.body.append(stage3);
 const tb3 = new Toolbar(stage3, { emotes: world.emotes, isAdmin: false, userId: 43, focusScene: () => {}, on: {} });
-ok(!tb3.adminBtn && tb3.settingsMenu.querySelectorAll('.toolbar-setting').length === 15
+ok(!tb3.adminBtn && tb3.settingsMenu.querySelectorAll('.toolbar-setting').length === 16
   && !tb3.settingsMenu.querySelector('input[data-tool-setting="admin"]'),
   'non-admin: tombol + baris Admin tidak ditampilkan');
 tb.setMedia({ mic: false, cam: false, screen: false, rec: false });
 
 console.log('\nMedia UI + perekam');
+window.innerWidth = 1280; window.innerHeight = 800;
 const mcalls = [];
 const mui = new MediaUi(stage, { onStopShare: () => mcalls.push('stopShare'), onStopRecord: () => mcalls.push('stopRecord'), onResumeAudio: () => mcalls.push('resume'), focusScene: () => {} });
 const camB = new FakeStream([new FakeTrack('audio'), new FakeTrack('video')]);
@@ -179,6 +189,13 @@ const tiles = mui.strip.querySelectorAll('.tile');
 ok(tiles.length === 3 && tiles.filter((x) => x.classList.contains('cam')).length === 2, 'strip: 3 peserta, 2 dengan video kamera (kamu + Moona)');
 ok(tiles.some((x) => x.textContent.includes('🔇 Moona')) && tiles.some((x) => x.classList.contains('pending')), 'ikon mute terlihat; peer yang masih menyambung ditandai');
 ok(!mui.stageEl.classList.contains('hidden') && mui.stageTitle.textContent.includes('Moona') && mui.stageVideo.srcObject.getVideoTracks()[0] === scrB.getVideoTracks()[0], 'panggung besar menampilkan layar Moona');
+ok(mui.fixedPos && mui.stageEl.classList.contains('fixed-locked') && mui.stageEl.style.position === 'fixed'
+  && mui.stageMin.textContent === 'Perkecil' && !byText(mui.stageEl, 'Kunci') && !byText(mui.stageEl, 'Lepas'),
+  'panel share diperbesar = terkunci di tempat tetap, tanpa tombol Kunci/Lepas');
+ok(mui.fixedPos.x >= 8 && mui.fixedPos.y >= 8
+  && mui.fixedPos.x + mui.fixedPos.w <= 1280 - 8 && mui.fixedPos.y + mui.fixedPos.h <= 800 - 8
+  && Math.abs((mui.fixedPos.h - 42) / mui.fixedPos.w - 9 / 16) < 0.02,
+  'panel besar muat jendela (Perkecil terjangkau) dan proporsi 16:9 tidak kepotong');
 ok(mui.stageStop.classList.contains('hidden'), 'tombol "Berhenti berbagi" hanya untuk presenter');
 const badges = mui.rec.querySelectorAll('.rec-badge');
 ok(badges.length === 2 && badges[1].textContent.includes('REC · Moona'), 'badge REC pendek: kamu + Moona');
@@ -202,13 +219,16 @@ ok(!mui.strip.classList.contains('collapsed') && localStorage.getItem('hs_media_
 mui.render(state({ me: { screen: new FakeStream([new FakeTrack('video')]) } }));
 ok(mui.stageTabs.querySelectorAll('button').length === 2, 'dua presenter berdekatan (area terbuka) → tab pilihan layar');
 mui.stageMin.click();
-ok(mui.stageEl.classList.contains('mini'), 'panggung bisa diperkecil');
+ok(mui.stageEl.classList.contains('mini') && !mui.fixedPos && !mui.stageEl.classList.contains('fixed-locked')
+  && mui.stageEl.style.position === '' && mui.stageMin.textContent === 'Perbesar',
+  'panel kecil tidak terkunci: bebas digeser/diubah ukuran');
 mui.stageMin.click();
-ok(!mui.stageEl.classList.contains('mini'), 'panggung bisa diperbesar lagi');
-mui.stagePin.click();
-ok(mui.fixedPos && mui.stageEl.classList.contains('fixed-locked') && mui.stageEl.style.position === 'fixed' && mui.stagePin.textContent.includes('Lepas'), 'panel besar bisa dikunci fixed, tombol berubah jadi Lepas');
-mui.stagePin.click();
-ok(!mui.fixedPos && !mui.stageEl.classList.contains('fixed-locked') && mui.stagePin.textContent.includes('Kunci'), 'kunci fixed bisa dilepas lewat tombol yang sama');
+ok(!mui.stageEl.classList.contains('mini') && mui.fixedPos && mui.stageEl.classList.contains('fixed-locked'),
+  'diperbesar lagi = terkunci lagi di tempat tetap');
+mui.stageMin.click();
+ok(mui.stageEl.classList.contains('mini') && !mui.fixedPos, 'perkecil lagi selalu bisa: panel tidak pernah nyangkut terkunci');
+mui.stageMin.click();
+ok(!mui.stageEl.classList.contains('mini') && mui.fixedPos, 'perbesar-perkecil berulang tetap konsisten');
 const scene = mui.recordingScene('Ruang Meeting Besar');
 ok(scene.screen && scene.cams.length === 3, 'recordingScene: layar + 3 kartu peserta');
 mui.render(state({ peers: [], me: { camTrack: null, recordingSecs: null }, audioBlocked: false }));

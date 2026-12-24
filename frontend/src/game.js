@@ -216,7 +216,7 @@ export class Game {
       k('A ←', 'left'), k('S ↓', 'down'), k('D →', 'right'),
       h('div', { class: 'k shift', 'data-shift': '' }, 'SHIFT · lari'));
     this.keysWrap = h('div', { class: 'keys-wrap' }, this.keysEl,
-      h('div', { class: 'hint' }, 'Drag = putar · Scroll = zoom · Klik lantai = jalan · E = duduk/naik · G = lambai · Ctrl+D = ke meja sendiri + duduk'));
+      h('div', { class: 'hint' }, 'Drag = putar · Scroll = zoom · Klik lantai = jalan · E = duduk/naik · G = lambai · Tombol Ke Meja / Ctrl+D = ke meja sendiri + duduk'));
     this.keysToggle = h('button', {
       class: 'btn small ghost keys-toggle',
       title: 'Sembunyikan/tampilkan panel tombol gerak (WASD)',
@@ -322,6 +322,7 @@ export class Game {
         share: () => this.toggleShare(),
         record: () => this.toggleRecord(),
         lock: () => this.toggleLock(),
+        desk: () => this.goHomeDesk(),
         gesture: (k) => this.gesture(k),
         wave: () => this.net.send({ t: 'wave' }),
         emote: (e) => this.net.send({ t: 'emote', emoji: e }),
@@ -687,10 +688,23 @@ export class Game {
         const target = this.players.get(m.to);
         if (target) target.av.pokeMark(this.now());
         if (m.to === this.me.id) {
-          this.hud.notify(`👉 ${m.name} mencolekmu — menyamperin dia…`, { kind: 'poke', timeout: 5500 });
+          // Penerima colek TIDAK jalan: popup + bunyi dua nada saja.
+          // Pengirimnya yang menyamperin (kecuali terhalang, lihat
+          // pokeBlockReason) — teks popup mengikuti itu supaya jujur.
+          const sender = this.players.get(m.from);
+          const willCome = sender && !sender.vehicle
+            && !this.pokeBlockReason(this.players.get(this.me.id) || { id: this.me.id, x: this.pos.x, z: this.pos.z }, sender.x, sender.z)
+            && !inAnnounceRect(this.world && this.world.announceSpot, sender.x, sender.z)
+            && !(this.toa && this.toa.id === m.from);
+          this.hud.notify(willCome
+            ? `👉 ${m.name} mencolekmu — dia menyamperin kamu…`
+            : `👉 ${m.name} mencolekmu`, { kind: 'poke', timeout: 5500 });
           this.panel.addSystem(`${m.name} mencolekmu`);
           this.playPokeSound();
-          this.goToPoker(m.from, m.name);
+        } else if (m.from === this.me.id) {
+          // Gema dari server = colek diterima (bukan kena cooldown):
+          // pengirim berjalan otomatis ke dekat penerima.
+          this.goToPokeTarget(m.to, target ? target.name : 'dia');
         }
         break;
       }
@@ -1898,17 +1912,17 @@ export class Game {
     this.walkTo(hit.x, hit.z);
   }
 
-  /** Ctrl+D: jalan otomatis ke meja claim sendiri lalu langsung duduk. */
+  /** Tombol Ke Meja / Ctrl+D: jalan otomatis ke meja claim sendiri lalu langsung duduk. */
   goHomeDesk() {
     if (!this.world) return;
     const claim = this.claims.find((c) => c.owner === this.me.id);
     if (!claim) {
-      this.hud.toast('Kamu belum claim meja. Berdirilah di personal space meja kosong lalu tekan C untuk claim, baru Ctrl+D bisa membawamu pulang.');
+      this.hud.toast('Kamu belum claim meja. Berdirilah di personal space meja kosong lalu tekan C untuk claim, baru tombol Ke Meja / Ctrl+D bisa membawamu pulang.');
       return;
     }
     const zone = this.zoneById(claim.desk);
     if (!zone) { this.hud.toast('Meja claim-mu tidak ditemukan di denah saat ini.'); return; }
-    if (this.vehicle) { this.hud.toast('Turun dari kendaraan dulu (E), baru Ctrl+D ke mejamu.'); return; }
+    if (this.vehicle) { this.hud.toast('Turun dari kendaraan dulu (E), baru Ke Meja / Ctrl+D ke mejamu.'); return; }
     const seat = (this.world.seats || []).find((s) => s.zone === claim.desk) || null;
     if (seat && this.seat === seat.id) { this.hud.toast(`Kamu sudah duduk di kursimu di ${zone.name}.`); return; }
     const occupant = seat
@@ -1951,10 +1965,34 @@ export class Game {
     this.net.send({ t: 'sit', seat: seat.id });
   }
 
-  /** Colek: avatar penerima jalan otomatis menyamperin pengirim. */
-  goToPoker(fromId, name) {
-    const sender = this.players.get(fromId);
-    if (!sender || !this.world) {
+  /**
+   * Alasan colek tidak bisa menyamperin tujuan, atau null bila bisa.
+   * Tujuan di ruangan terkunci (pengirim di luar) tidak ditembus, dan
+   * tujuan yang sedang presentasi di podium tidak diganggu. Dipakai
+   * pengirim sebelum jalan + selama jalan, dan penerima untuk teks popup.
+   * target: {id,x,z}; senderX/senderZ: posisi pengirim colek.
+   */
+  pokeBlockReason(target, senderX = this.pos.x, senderZ = this.pos.z) {
+    if (!target || !this.world) return null;
+    const zone = this.zoneAt(target.x, target.z);
+    if (zone && zone.kind === 'room' && this.locks.some((l) => l.room === zone.id)
+      && !inRect(zone.rect, senderX, senderZ)) {
+      return { kind: 'locked', zone };
+    }
+    if (inAnnounceRect(this.world.announceSpot, target.x, target.z)
+      || (this.toa && this.toa.id === target.id)) {
+      return { kind: 'podium' };
+    }
+    return null;
+  }
+
+  /**
+   * Colek dibalik: PENGIRIM berjalan otomatis ke dekat penerima.
+   * WASD/joystick/klik membatalkan (mekanisme path yang sama).
+   */
+  goToPokeTarget(toId, name) {
+    const target = this.players.get(toId);
+    if (!target || !this.world) {
       this.hud.toast(`${name} sudah tidak online, jadi tidak jadi menyamperin.`);
       return;
     }
@@ -1962,29 +2000,29 @@ export class Game {
       this.hud.toast(`Samperin ${name} dilewati: kamu sedang berkendara. Turun dulu (E) kalau mau menyamperin.`);
       return;
     }
-    // Anti-ganggu: rapat di ruangan terkunci bersama orang lain.
-    const myZone = this.zoneAt(this.pos.x, this.pos.z);
-    if (myZone && myZone.kind === 'room' && this.locks.some((l) => l.room === myZone.id)) {
-      const others = [...this.players.values()].filter((p) => p.id !== this.me.id && inRect(myZone.rect, p.x, p.z));
-      if (others.length) {
-        this.hud.toast(`Samperin ${name} dilewati: kamu di ${myZone.name} yang terkunci bersama orang lain.`, { timeout: 6000 });
-        return;
-      }
-    }
-    // Anti-ganggu: sedang presentasi di podium.
+    // Pengirim sendiri sedang presentasi: jangan tinggalkan podium/toa.
     if (inAnnounceRect(this.world.announceSpot, this.pos.x, this.pos.z) || (this.toa && this.toa.id === this.me.id)) {
       this.hud.toast(`Samperin ${name} dilewati: kamu sedang presentasi di podium.`, { timeout: 6000 });
       return;
     }
-    if (Math.hypot(sender.x - this.pos.x, sender.z - this.pos.z) <= 1.1) {
+    const blocked = this.pokeBlockReason(target);
+    if (blocked && blocked.kind === 'locked') {
+      this.hud.toast(`Tidak bisa menyamperin ${name}: dia di ${blocked.zone.name} yang terkunci. Ketuk pintunya (K) bila perlu.`, { timeout: 6000 });
+      return;
+    }
+    if (blocked && blocked.kind === 'podium') {
+      this.hud.toast(`Samperin ${name} dilewati: dia sedang presentasi di podium.`, { timeout: 6000 });
+      return;
+    }
+    if (Math.hypot(target.x - this.pos.x, target.z - this.pos.z) <= 1.1) {
       this.hud.toast(`${name} sudah di dekatmu.`);
       return;
     }
     const fail = () => this.hud.toast(
       `Tidak bisa menyamperin ${name}: jalannya terhalang, atau dia di ruangan terkunci/meja tertutup. Kamu berhenti di titik terdekat yang aman.`,
       { timeout: 6000 });
-    this.walkNearPlayer(sender, {
-      followId: fromId,
+    this.walkNearPlayer(target, {
+      followId: toId,
       followName: name,
       timeoutSecs: 45,
       onArrive: (goal) => { if (!goal.exact) fail(); },
@@ -2073,10 +2111,21 @@ export class Game {
         const target = this.players.get(goal.followId);
         if (!target) {
           this.cancelPath();
-          this.hud.toast(`${goal.followName || 'Pengirim colek'} sudah tidak online, jadi berhenti menyamperin.`);
+          this.hud.toast(`${goal.followName || 'Tujuan colek'} sudah tidak online, jadi berhenti menyamperin.`);
           return 0;
         }
-        // Pengirim berpindah jauh dari tujuan awal: hitung ulang jalur.
+        // Tujuan masuk ruangan terkunci / naik podium di tengah jalan:
+        // berhenti, jangan menembus pintu terkunci.
+        const blocked = this.pokeBlockReason(target);
+        if (blocked) {
+          this.cancelPath();
+          this.hud.toast(blocked.kind === 'locked'
+            ? `Berhenti menyamperin ${goal.followName || 'dia'}: dia masuk ${blocked.zone.name} yang terkunci.`
+            : `Berhenti menyamperin ${goal.followName || 'dia'}: dia sedang presentasi di podium.`,
+          { timeout: 6000 });
+          return 0;
+        }
+        // Tujuan berpindah jauh dari tujuan awal: hitung ulang jalur.
         if (Math.hypot(target.x - goal.x, target.z - goal.z) > 1.8 && this.now() - goal.lastRepath > 1) {
           this.walkNearPlayer(target, {
             followId: goal.followId, followName: goal.followName,

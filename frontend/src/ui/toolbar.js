@@ -1,4 +1,4 @@
-// Toolbar bawah: Mic, Kamera, Share, Record, Kunci, Wave, Emote (gerakan +
+// Toolbar bawah: Mic, Kamera, Share, Record, Kunci, Ke Meja, Wave, Emote (gerakan +
 // emoji), Joget, Toa, Status, Media, Game, Avatar, Perangkat, Admin, Keluar.
 // Setelah diklik, fokus keyboard kembali ke scene.
 //
@@ -26,6 +26,7 @@ export const TOOLBAR_ITEMS = [
   { id: 'share', label: 'Share', ico: '🖥️' },
   { id: 'rec', label: 'Record', ico: '⏺️' },
   { id: 'lock', label: 'Kunci', ico: '🔓' },
+  { id: 'desk', label: 'Ke Meja', ico: '🪑' },
   { id: 'wave', label: 'Wave', ico: '👋' },
   { id: 'emote', label: 'Emote', ico: '😊' },
   { id: 'dance', label: 'Joget', ico: '🕺' },
@@ -75,6 +76,7 @@ export class Toolbar {
     this.shareBtn = tool('🖥️', 'Share', () => on.share(), { cls: 'off', title: 'Bagikan layar ke space ini (satu presenter per space)' });
     this.recBtn = tool('⏺️', 'Record', () => on.record(), { cls: 'off', title: 'Rekam saat kamu berbagi layar (WebM, tersimpan di komputermu; semua di space melihat tanda REC)' });
     this.lockBtn = tool('🔓', 'Kunci', () => on.lock(), { key: 'L', cls: 'off', title: 'Kunci/buka ruangan tempatmu berada (L)' });
+    this.deskBtn = tool('🪑', 'Ke Meja', () => on.desk(), { title: 'Ke meja claim-mu lalu langsung duduk (Ctrl+D)' });
     this.waveBtn = tool('👋', 'Wave', () => on.wave(), { key: 'G' });
     this.emoteBtn = tool('😊', 'Emote', (b) => this.toggleMenu(this.emoteMenu, b), { key: 'Q' });
     this.danceBtn = tool('🕺', 'Joget', () => on.dance(), { key: 'Z' });
@@ -88,7 +90,7 @@ export class Toolbar {
     this.logoutBtn = tool('🚪', 'Keluar', () => on.logout());
     this.buttons = {
       mic: this.micBtn, cam: this.camBtn, share: this.shareBtn, rec: this.recBtn,
-      lock: this.lockBtn, wave: this.waveBtn, emote: this.emoteBtn, dance: this.danceBtn,
+      lock: this.lockBtn, desk: this.deskBtn, wave: this.waveBtn, emote: this.emoteBtn, dance: this.danceBtn,
       toa: this.toaBtn, status: this.statusBtn, media: this.mediaShareBtn, game: this.gameBtn,
       avatar: this.avatarBtn, devices: this.devicesBtn, admin: this.adminBtn, logout: this.logoutBtn,
     };
@@ -126,7 +128,7 @@ export class Toolbar {
     this.bar = h('div', { class: 'toolbar glass' },
       this.micBtn, this.camBtn, this.shareBtn, this.recBtn,
       this.sep1,
-      this.lockBtn, this.waveBtn, this.emoteBtn, this.danceBtn, this.toaBtn, this.statusBtn,
+      this.lockBtn, this.deskBtn, this.waveBtn, this.emoteBtn, this.danceBtn, this.toaBtn, this.statusBtn,
       this.sep2,
       this.mediaShareBtn, this.gameBtn, this.avatarBtn, this.devicesBtn,
       this.adminBtn,
@@ -184,9 +186,9 @@ export class Toolbar {
     // Pemisah hanya tampil bila ada tombol terlihat di kedua sisinya.
     const visible = (ids) => ids.some((id) => this.buttons[id] && !hidden.has(id));
     this.sep1.classList.toggle('tool-hidden',
-      !(visible(['mic', 'cam', 'share', 'rec']) && visible(['lock', 'wave', 'emote', 'dance', 'toa', 'status', 'media', 'game', 'avatar', 'devices', 'admin', 'logout'])));
+      !(visible(['mic', 'cam', 'share', 'rec']) && visible(['lock', 'desk', 'wave', 'emote', 'dance', 'toa', 'status', 'media', 'game', 'avatar', 'devices', 'admin', 'logout'])));
     this.sep2.classList.toggle('tool-hidden',
-      !(visible(['lock', 'wave', 'emote', 'dance', 'toa', 'status']) && visible(['media', 'game', 'avatar', 'devices', 'admin', 'logout'])));
+      !(visible(['lock', 'desk', 'wave', 'emote', 'dance', 'toa', 'status']) && visible(['media', 'game', 'avatar', 'devices', 'admin', 'logout'])));
     // Menu popup milik tombol yang baru disembunyikan tidak boleh nyangkut.
     if (hidden.has('emote')) this.emoteMenu.classList.add('hidden');
     if (hidden.has('status')) this.statusMenu.classList.add('hidden');

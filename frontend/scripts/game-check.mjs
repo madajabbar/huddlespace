@@ -205,6 +205,14 @@ console.log('\n2) Berbagi layar & REC');
 B.send({ t: 'share', on: true, stream: 'layar-bot' });
 ok(await waitFor(() => game.players.get(B.id)?.flags.screen && !game.mediaUi.stageEl.classList.contains('hidden')), 'bot berbagi layar → panggung besar muncul di klien');
 ok(game.mediaUi.stageTitle.textContent.includes(bName), 'judul panggung menyebut presenter');
+ok(game.mediaUi.fixedPos && game.mediaUi.stageEl.classList.contains('fixed-locked'),
+  'panel share besar terkunci di tempat tetap (tanpa tombol Kunci/Lepas)');
+game.mediaUi.stageMin.click();
+ok(game.mediaUi.stageEl.classList.contains('mini') && !game.mediaUi.fixedPos,
+  'Perkecil → panel kecil bebas digeser');
+game.mediaUi.stageMin.click();
+ok(!game.mediaUi.stageEl.classList.contains('mini') && game.mediaUi.fixedPos,
+  'Perbesar → terkunci lagi di tempat tetap');
 await game.toggleShare();
 ok(displayCalls === 0 && toastText().includes('satu presenter per space'), 'klien tidak bisa ikut berbagi (satu presenter per space)');
 B.send({ t: 'record', on: true });
@@ -339,7 +347,106 @@ ok(await waitFor(() => B.has('photo', (m) => m.id === GID && m.photo === null)),
 findButton(document.body, 'Simpan').click();
 ok(await waitFor(() => toastText().includes('Avatar tersimpan') && !document.body.querySelector('.modal-wrap')), 'Simpan → avatar tersimpan, panel tertutup');
 
-console.log('\n8) Akhir');
+
+console.log('\n8) Ke Meja + colek dibalik');
+// Tombol Ke Meja terlihat; sebelum claim memberi toast cara claim.
+ok(game.toolbar.deskBtn.querySelector('.lbl').textContent === 'Ke Meja', 'tombol Ke Meja terlihat di toolbar');
+game.toolbar.deskBtn.click();
+await sleep(150);
+ok(toastText().includes('belum claim meja'), 'Ke Meja sebelum claim → toast cara claim (C)');
+const deskSeat = game.world.seats.find((s) => s.zone.startsWith('desk-') && !game.claims.some((c) => c.desk === s.zone));
+res = await walkG(deskSeat.x, deskSeat.z);
+await press('KeyC');
+ok(await waitFor(() => game.claims.some((c) => c.owner === GID && c.desk === deskSeat.zone)), 'claim meja untuk uji Ke Meja');
+const awayFromDesk = [[0, 4], [0, -4], [4, 0], [-4, 0], [3, 3], [-3, 3], [3, -3], [-3, -3]]
+  .map(([ox, oz]) => [deskSeat.x + ox, deskSeat.z + oz])
+  .find(([x, z]) => zoneAt(x, z) !== deskSeat.zone && !game.solids().some((r) => rectDist(r, x, z) < 0.35));
+res = await walkG(awayFromDesk[0], awayFromDesk[1]);
+game.controls.shift = true;
+game.toolbar.deskBtn.click();
+ok(await waitFor(() => game.seat === deskSeat.id, 20000), 'tombol Ke Meja → jalan pulang lalu langsung duduk di kursi sendiri');
+game.controls.shift = false;
+// Kursi dipakai orang lain: berhenti di dekat meja + toast pemakainya.
+key('keydown', 'KeyW');
+ok(await waitFor(() => game.seat === null), 'berdiri dari kursi meja');
+await sleep(300);
+key('keyup', 'KeyW');
+res = await walkG(awayFromDesk[0], awayFromDesk[1]);
+await B.walkTo(deskSeat.x, deskSeat.z);
+B.send({ t: 'sit', seat: deskSeat.id });
+ok(await waitFor(() => game.players.get(B.id)?.seat === deskSeat.id), 'bot duduk di kursi meja saya');
+game.controls.shift = true;
+game.toolbar.deskBtn.click();
+await waitFor(() => !game.path, 20000);
+game.controls.shift = false;
+await sleep(300);
+ok(game.seat === null && toastText().includes('sedang dipakai') && toastText().includes(bName),
+  'Ke Meja saat kursi dipakai → tidak duduk, toast menyebut pemakainya');
+ok(Math.hypot(game.pos.x - deskSeat.x, game.pos.z - deskSeat.z) < 2.5, 'berhenti di dekat meja saat kursi dipakai');
+B.send({ t: 'stand' });
+ok(await waitFor(() => !game.players.get(B.id)?.seat), 'bot berdiri dari kursi meja saya');
+// Colek dibalik: pengirim (klien) jalan ke penerima (bot yang diam).
+const spotNearMe = (dist) => [[dist, 0], [-dist, 0], [0, dist], [0, -dist], [dist, dist], [-dist, dist]]
+  .map(([ox, oz]) => [game.pos.x + ox, game.pos.z + oz])
+  .find(([x, z]) => x > 1 && z > 1 && x < game.world.bounds.w - 1 && z < game.world.bounds.d - 1
+    && !game.solids().some((r) => rectDist(r, x, z) < 0.35));
+let botSpot = spotNearMe(4);
+await B.walkTo(botSpot[0], botSpot[1]);
+const botPos0 = [B.x, B.z];
+game.openProfile(B.id);
+findButton(game.profilePop.el, 'Colek').click();
+game.controls.shift = true;
+ok(await waitFor(() => game.pathGoal && game.pathGoal.followId === B.id, 5000),
+  'colek: pengirim mulai menyamperin penerima');
+await waitFor(() => !game.path, 20000);
+game.controls.shift = false;
+ok(Math.hypot(game.pos.x - B.x, game.pos.z - B.z) <= 1.4, 'pengirim colek sampai di dekat penerima');
+ok(Math.hypot(B.x - botPos0[0], B.z - botPos0[1]) < 0.1, 'penerima colek tetap di tempat (tidak jalan)');
+// Penerima colek (klien) hanya popup, tidak jalan.
+const posBeforePoke = [game.pos.x, game.pos.z];
+B.send({ t: 'poke', to: GID });
+ok(await waitFor(() => game.hud.notifies.textContent.includes('dia menyamperin kamu')),
+  'penerima colek dapat popup "dia menyamperin kamu"');
+await sleep(800);
+ok(!game.path && Math.hypot(game.pos.x - posBeforePoke[0], game.pos.z - posBeforePoke[1]) < 0.05,
+  'penerima colek tidak berjalan otomatis');
+// WASD membatalkan samperin pengirim.
+await sleep(5200);
+botSpot = spotNearMe(4);
+await B.walkTo(botSpot[0], botSpot[1]);
+game.openProfile(B.id);
+findButton(game.profilePop.el, 'Colek').click();
+ok(await waitFor(() => !!game.path, 5000), 'colek lagi: pengirim jalan lagi');
+key('keydown', 'KeyW');
+await sleep(350);
+key('keyup', 'KeyW');
+ok(!game.path, 'WASD membatalkan jalan menyamperin colek');
+// Tujuan di ruangan terkunci: toast, tidak menembus, tidak jalan.
+res = await walkG(awayFromDesk[0], awayFromDesk[1]);
+await B.walkTo(2, 8.5);
+B.send({ t: 'lock', on: true });
+ok(await waitFor(() => game.locks.some((l) => l.room === 'meeting-besar')), 'bot mengunci Ruang Meeting Besar');
+await sleep(5200);
+const posBeforeLocked = [game.pos.x, game.pos.z];
+game.openProfile(B.id);
+findButton(game.profilePop.el, 'Colek').click();
+await sleep(600);
+ok(!game.path && toastText().includes('terkunci')
+  && Math.hypot(game.pos.x - posBeforeLocked[0], game.pos.z - posBeforeLocked[1]) < 0.05,
+  'colek ke ruangan terkunci → toast, pengirim tidak jalan/menembus');
+B.send({ t: 'lock', on: false });
+ok(await waitFor(() => !game.locks.length), 'bot membuka kunci ruangan');
+// Tujuan presentasi di podium: toast, tidak diganggu.
+const spot = game.world.announceSpot;
+await B.walkTo(spot.x + spot.w / 2, spot.z + spot.d / 2);
+await sleep(5200);
+game.openProfile(B.id);
+findButton(game.profilePop.el, 'Colek').click();
+await sleep(600);
+ok(!game.path && toastText().includes('presentasi di podium'),
+  'colek ke yang presentasi di podium → toast, pengirim tidak jalan');
+
+console.log('\n9) Akhir');
 const f0 = frames;
 await sleep(300);
 ok(frames > f0 + 5, 'loop render masih berjalan setelah semua skenario');

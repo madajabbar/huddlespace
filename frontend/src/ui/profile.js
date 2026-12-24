@@ -38,7 +38,7 @@ export class ProfilePopup {
         h('div', {}, h('span', {}, 'Koneksi'), h('b', {}, p.connected ? 'Terhubung denganmu' : 'Tidak terhubung (space lain)')),
         h('div', {}, h('span', {}, 'Peran'), h('b', {}, p.isAdmin ? 'Admin' : 'Anggota'))),
       h('div', { class: 'profile-actions' },
-        h('button', { class: 'btn small', onclick: () => { this.onPoke(p.id); } }, '👉 Colek'),
+        h('button', { class: 'btn small', title: 'Colek: kamu berjalan otomatis menyamperin dia (WASD/klik untuk membatalkan)', onclick: () => { this.onPoke(p.id); } }, '👉 Colek'),
         h('button', { class: 'btn small ghost', onclick: () => { this.onWave(); } }, '👋 Wave')),
     );
     this.el.classList.remove('hidden');

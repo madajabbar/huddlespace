@@ -41,14 +41,15 @@ export class MediaUi {
     this.stageTitle = h('div', { class: 'title' });
     this.stageTabs = h('div', { class: 'tabs' });
     this.stageStop = h('button', { class: 'btn small danger', title: 'Berhenti berbagi layar', onclick: () => { this.cb.onStopShare(); this.cb.focusScene(); } }, '⏹ Berhenti');
-    this.stageMin = h('button', { class: 'btn small ghost', title: 'Perkecil panel layar', onclick: () => { if (this.fixedPos) this.unlockFixed(); this.minimized = !this.minimized; this.applyStage(true); this.cb.focusScene(); } }, 'Perkecil');
+    this.stageMin = h('button', { class: 'btn small ghost', title: 'Perkecil panel layar', onclick: () => { this.minimized = !this.minimized; this.applyStage(true); this.cb.focusScene(); } }, 'Perkecil');
     this.stagePip = h('button', { class: 'btn small ghost', title: 'PiP: layar melayang di atas aplikasi lain', onclick: () => { this.togglePip(); this.cb.focusScene(); } }, '🗔 PiP');
-    // Kunci posisi (fixed) panel besar: tidak bergeser saat panel kanan
-    // dibuka/ditutup atau jendela berubah. Lepas lewat tombol yang sama.
-    this.stagePin = h('button', { class: 'btn small ghost', title: 'Kunci posisi panel besar (fixed) supaya tidak bergeser', 'aria-pressed': 'false', onclick: () => { this.toggleFixedLock(); this.cb.focusScene(); } }, '📌 Kunci');
-    this.fixedPos = null; // {x,y,w,h} dalam koordinat jendela saat terkunci
+    // Perilaku bawaan (feedback Tiffany): panel DIPERBESAR = terkunci di
+    // tempat tetap (fixed, tidak bisa digeser/diubah ukuran); panel KECIL
+    // bebas diseret/diubah ukuran. Tidak ada lagi tombol Kunci/Lepas —
+    // Perkecil selalu terjangkau karena panel besar selalu muat jendela.
+    this.fixedPos = null; // {x,y,w,h} koordinat jendela saat panel besar
     this.stageEl = h('div', { class: 'screen-stage glass hidden' },
-      this.stageBar = h('div', { class: 'bar', title: 'Seret: pindah · klik dua kali: posisi bawaan' }, this.stageTitle, this.stageTabs, h('div', { class: 'grow' }), this.stagePin, this.stagePip, this.stageStop, this.stageMin),
+      this.stageBar = h('div', { class: 'bar', title: 'Panel besar terkunci di tempat — Perkecil untuk menggeser' }, this.stageTitle, this.stageTabs, h('div', { class: 'grow' }), this.stagePip, this.stageStop, this.stageMin),
       h('div', { class: 'video-wrap' }, this.stageVideo),
       this.stageResize = h('div', { class: 'stage-resize', title: 'Seret: ubah ukuran' }));
     stage.append(this.top, this.stageEl);
@@ -57,6 +58,14 @@ export class MediaUi {
     this.floatPos = null; // {x,y,w,h} setelah pengguna menyeret/mengubah ukuran
     try { this.floatPos = JSON.parse(localStorage.getItem('hs_share_float') || 'null'); } catch { this.floatPos = null; }
     this.initFloating();
+    // Jendela berubah ukuran: panel besar dihitung ulang ke tempat tetapnya
+    // (selalu muat, tombol Perkecil tidak pernah keluar layar); panel kecil
+    // dijepit kembali ke dalam area panggung.
+    window.addEventListener('resize', () => {
+      if (this.stageEl.classList.contains('hidden')) return;
+      if (!this.minimized) this.lockFixed();
+      else if (this.applyFloat) this.applyFloat();
+    });
     this.stageId = null;
     this.lastState = null;
   }
@@ -131,7 +140,7 @@ export class MediaUi {
     };
     const drag = (handle, mode) => {
       handle.addEventListener('pointerdown', (e) => {
-        if (this.fixedPos) return; // terkunci (fixed): tidak bisa diseret/diubah ukuran
+        if (this.fixedPos) return; // panel besar terkunci: tidak bisa diseret/diubah ukuran
         if (e.button !== 0 || e.target.closest('button')) return;
         e.preventDefault();
         startFromCurrent();
@@ -190,12 +199,14 @@ export class MediaUi {
     }
   }
 
-  /** Kunci/lepas posisi fixed panel besar. */
-  toggleFixedLock() {
-    if (this.fixedPos) this.unlockFixed();
-    else this.lockFixed();
-  }
-
+  /**
+   * Panel besar: tempat tetap (fixed) di tengah area bebas jendela —
+   * di bawah strip peserta, di atas toolbar. Ukuran mengikuti aspek
+   * sumber (proporsi tidak kepotong, video tetap object-fit: contain)
+   * dan selalu muat jendela, jadi bilah judul + tombol Perkecil selalu
+   * terjangkau. Dihitung ulang tiap applyStage/resize: hasilnya sama
+   * selama jendela & aspek sumber sama (tidak bergeser sendiri).
+   */
   lockFixed() {
     if (this.minimized) return;
     const vw = window.innerWidth || this.stageParent.clientWidth || 1280;
@@ -204,15 +215,16 @@ export class MediaUi {
     const aspect = Math.min(3.5, Math.max(0.4,
       (this.stageVideo.videoWidth && this.stageVideo.videoHeight)
         ? this.stageVideo.videoWidth / this.stageVideo.videoHeight : 16 / 9));
-    const r = this.stageEl.getBoundingClientRect();
-    // Ukuran besar proporsional mengikuti aspek sumber dan muat di
-    // jendela (tidak kepotong); posisi saat ini dipertahankan sebisa
-    // mungkin lalu dijepit ke dalam jendela.
-    let w = Math.min(r.width || vw - 32, vw - 16);
+    const top = vh > 400 ? 70 : 8;
+    const bottom = vh > 400 ? 92 : 8;
+    const availW = Math.max(160, vw - 32);
+    const availH = Math.max(barH + 60, vh - top - bottom);
+    let w = availW;
     let hgt = w / aspect + barH;
-    if (hgt > vh - 16) { hgt = vh - 16; w = Math.max(240, (hgt - barH) * aspect); }
-    const x = Math.max(8, Math.min(r.left || 8, vw - w - 8));
-    const y = Math.max(8, Math.min(r.top || 8, vh - hgt - 8));
+    if (hgt > availH) { hgt = availH; w = Math.max(160, (hgt - barH) * aspect); }
+    if (w > availW) { w = availW; hgt = w / aspect + barH; }
+    const x = Math.max(8, Math.min((vw - w) / 2, Math.max(8, vw - w - 8)));
+    const y = Math.max(8, Math.min(top + (availH - hgt) / 2, Math.max(8, vh - hgt - 8)));
     this.fixedPos = { x, y, w, h: hgt };
     this.applyFixed();
   }
@@ -226,31 +238,28 @@ export class MediaUi {
     el.style.left = `${f.x}px`; el.style.top = `${f.y}px`;
     el.style.width = `${f.w}px`; el.style.height = `${f.h}px`;
     el.style.right = 'auto'; el.style.bottom = 'auto'; el.style.zIndex = '60';
-    this.stagePin.textContent = '🔓 Lepas';
-    this.stagePin.title = 'Lepas kunci posisi panel (kembali bisa diseret/diubah ukuran)';
-    this.stagePin.setAttribute('aria-pressed', 'true');
-    this.stagePin.classList.add('pin-on');
   }
 
+  /** Lepas keadaan fixed (panel diperkecil / share selesai). */
   unlockFixed() {
     if (!this.fixedPos) return;
     this.fixedPos = null;
     const el = this.stageEl;
     el.classList.remove('fixed-locked');
     el.style.position = el.style.left = el.style.top = el.style.width = el.style.height = el.style.right = el.style.bottom = el.style.zIndex = '';
-    this.stagePin.textContent = '📌 Kunci';
-    this.stagePin.title = 'Kunci posisi panel besar (fixed) supaya tidak bergeser';
-    this.stagePin.setAttribute('aria-pressed', 'false');
-    this.stagePin.classList.remove('pin-on');
-    this.applyStage();
   }
 
   applyStage(fromToggle = false) {
     this.stageEl.classList.toggle('mini', this.minimized);
     this.stageMin.textContent = this.minimized ? 'Perbesar' : 'Perkecil';
-    this.stageMin.title = this.minimized ? 'Perbesar panel layar' : 'Perkecil panel layar';
-    this.stagePin.classList.toggle('hidden', this.minimized);
-    if (this.fixedPos) { this.applyFixed(); return; }
+    this.stageMin.title = this.minimized
+      ? 'Perbesar panel layar (terkunci di tempat tetap)'
+      : 'Perkecil panel layar (lalu bisa digeser)';
+    this.stageBar.title = this.minimized
+      ? 'Seret: pindah · klik dua kali: posisi bawaan'
+      : 'Panel besar terkunci di tempat — Perkecil untuk menggeser';
+    if (!this.minimized) { this.lockFixed(); return; }
+    if (this.fixedPos) this.unlockFixed();
     if (this.floatPos && this.applyFloat) {
       if (fromToggle) {
         // Perkecil/Perbesar saat melayang: ubah ukuran, posisi tetap.
@@ -351,6 +360,11 @@ export class MediaUi {
       // tidak bisa (dan tidak terlihat) berjalan keluar. Penonton tetap mendapat
       // panggung besar. "Perbesar" tetap tersedia.
       this.minimized = !!sharers[0].mine;
+      // Panel kecil jangan mewarisi ukuran besar dari posisi melayang lama.
+      if (this.minimized && this.floatPos) {
+        this.floatPos.w = Math.min(this.floatPos.w, 320);
+        this.floatPos.h = Math.min(this.floatPos.h, 220);
+      }
     }
     const cur = sharers.find((s) => s.id === this.stageId);
     this.stageEl.classList.remove('hidden');
