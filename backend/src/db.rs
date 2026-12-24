@@ -999,7 +999,7 @@ impl Db {
     ) -> rusqlite::Result<Vec<crate::attendance::PresenceRow>> {
         self.with(|c| {
             let mut st = c.prepare(
-                "SELECT ps.id, ps.user_id, u.username, u.display_name,
+                "SELECT ps.id, ps.user_id, u.username, u.display_name, u.email,
                         ps.started_at, ps.ended_at, ps.end_reason
                  FROM presence_sessions ps JOIN users u ON u.id = ps.user_id
                  WHERE ps.started_at < ?2 AND (ps.ended_at IS NULL OR ps.ended_at > ?1)
@@ -1011,9 +1011,10 @@ impl Db {
                     user_id: r.get(1)?,
                     username: r.get(2)?,
                     display_name: r.get(3)?,
-                    started_at: r.get(4)?,
-                    ended_at: r.get(5)?,
-                    end_reason: r.get(6)?,
+                    email: r.get(4)?,
+                    started_at: r.get(5)?,
+                    ended_at: r.get(6)?,
+                    end_reason: r.get(7)?,
                 })
             })?;
             rows.collect()
@@ -1021,14 +1022,68 @@ impl Db {
     }
 
     pub fn audit(&self, user_id: Option<i64>, action: &str, detail: &str) -> rusqlite::Result<()> {
+        self.audit_at(user_id, action, detail, now_secs())
+    }
+
+    /// Seperti `audit`, dengan waktu eksplisit (dipakai tes ekspor rentang).
+    pub fn audit_at(
+        &self,
+        user_id: Option<i64>,
+        action: &str,
+        detail: &str,
+        ts: i64,
+    ) -> rusqlite::Result<()> {
         self.with(|c| {
             c.execute(
                 "INSERT INTO audit_log (ts, user_id, action, detail) VALUES (?1, ?2, ?3, ?4)",
-                params![now_secs(), user_id, action, detail],
+                params![ts, user_id, action, detail],
             )
             .map(|_| ())
         })
     }
+
+    /// Baris log audit pada rentang [from_ts, to_ts), urut waktu menaik
+    /// (paling lama dulu) untuk ekspor admin. Nama pengguna ikut dibaca
+    /// lewat LEFT JOIN: peristiwa sistem (user_id kosong) dan pengguna
+    /// yang sudah tidak ada tetap tampil. Pemanggil meminta
+    /// `batas + 1` baris untuk mendeteksi pemotongan.
+    pub fn audit_between(
+        &self,
+        from_ts: i64,
+        to_ts: i64,
+        limit: i64,
+    ) -> rusqlite::Result<Vec<AuditExportRow>> {
+        self.with(|c| {
+            let mut st = c.prepare(
+                "SELECT a.ts, a.user_id, u.username, u.display_name, a.action, a.detail
+                 FROM audit_log a LEFT JOIN users u ON u.id = a.user_id
+                 WHERE a.ts >= ?1 AND a.ts < ?2
+                 ORDER BY a.ts ASC, a.id ASC LIMIT ?3",
+            )?;
+            let rows = st.query_map(params![from_ts, to_ts, limit], |r| {
+                Ok(AuditExportRow {
+                    ts: r.get(0)?,
+                    user_id: r.get(1)?,
+                    username: r.get(2)?,
+                    display_name: r.get(3)?,
+                    action: r.get(4)?,
+                    detail: r.get::<_, Option<String>>(5)?.unwrap_or_default(),
+                })
+            })?;
+            rows.collect()
+        })
+    }
+}
+
+/// Satu baris log audit untuk ekspor, sudah bergabung dengan nama pengguna.
+#[derive(Debug, Clone)]
+pub struct AuditExportRow {
+    pub ts: i64,
+    pub user_id: Option<i64>,
+    pub username: Option<String>,
+    pub display_name: Option<String>,
+    pub action: String,
+    pub detail: String,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -1557,5 +1612,30 @@ mod tests {
         assert!(db.backup_to(&out).is_err(), "tidak menimpa file yang ada");
         let copy = Db::open_file_for_tests(&out);
         assert!(copy.user_by_username("a").unwrap().is_some());
+    }
+
+    #[test]
+    fn audit_between_range_order_limit_and_system_rows() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Db::open(dir.path()).unwrap();
+        let u = db.create_user("sari", "Sari", "h", "{}").unwrap();
+        db.audit_at(Some(u.id), "mic_on", "area terbuka", 1_000)
+            .unwrap();
+        db.audit_at(Some(u.id), "mic_off", "area terbuka", 2_000)
+            .unwrap();
+        db.audit_at(None, "room_auto_unlock", "meeting-besar", 3_000)
+            .unwrap();
+        db.audit_at(Some(u.id), "mic_on", "di luar rentang", 9_000)
+            .unwrap();
+        let rows = db.audit_between(1_000, 9_000, 10).unwrap();
+        assert_eq!(rows.len(), 3, "batas atas eksklusif");
+        assert_eq!(rows[0].action, "mic_on");
+        assert_eq!(rows[0].username.as_deref(), Some("sari"));
+        assert_eq!(rows[0].display_name.as_deref(), Some("Sari"));
+        assert_eq!(rows[1].action, "mic_off");
+        assert_eq!(rows[2].action, "room_auto_unlock");
+        assert!(rows[2].username.is_none() && rows[2].display_name.is_none());
+        // Batas baris dihormati (pemanggil minta batas+1 untuk deteksi potong).
+        assert_eq!(db.audit_between(0, 99_999, 2).unwrap().len(), 2);
     }
 }

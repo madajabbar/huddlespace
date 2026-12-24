@@ -53,6 +53,13 @@ pub const GRID_SETTING: &str = "desk_grid";
 /// pembaruan berkala + posisi berhenti, cukup untuk minimap.
 const MOVE_FULL_RATE_RADIUS: f64 = 24.0;
 const MOVE_DISTANT_INTERVAL: Duration = Duration::from_secs(1);
+/// Anti-spam log mic: maks. transisi mic yang diterima per pengguna dalam
+/// jendela ini. Transisi berlebih diabaikan server (keadaan mic tidak
+/// berubah, tidak disiarkan, tidak dicatat) sampai jendela bergeser;
+/// perubahan kamera pada pesan yang sama tetap diproses. Batas ini jauh
+/// di atas toggling manual manusia, jadi pemakaian normal tidak kena.
+pub const MIC_CHANGE_WINDOW: Duration = Duration::from_secs(10);
+pub const MIC_CHANGE_MAX_IN_WINDOW: usize = 20;
 
 #[derive(Debug, Clone)]
 pub struct JoinInfo {
@@ -87,6 +94,8 @@ struct Player {
     last_knock: Option<Instant>,
     // ---- Tahap 2 ----
     mic: bool,
+    /// Waktu transisi mic yang diterima (anti-spam log mic_on/mic_off).
+    mic_change_times: VecDeque<Instant>,
     cam: bool,
     screen: bool,
     screen_stream: Option<String>,
@@ -384,6 +393,7 @@ impl Hub {
             last_gesture: None,
             last_knock: None,
             mic: false,
+            mic_change_times: VecDeque::new(),
             cam: false,
             screen: false,
             screen_stream: None,
@@ -433,6 +443,11 @@ impl Hub {
         }
         if p.recording {
             let _ = self.db.audit(Some(id), "record_stop", "keluar");
+        }
+        if p.mic {
+            // Keluar saat mic menyala = mic mati; tercatat supaya pasangan
+            // mic_on/mic_off di log audit tidak menggantung.
+            let _ = self.db.audit(Some(id), "mic_off", "keluar");
         }
         out.extend(self.toa_on_leave(id));
         out.extend(self.games_on_leave(id));
@@ -776,7 +791,7 @@ impl Hub {
                 out
             }
             ClientMsg::Rtc { to, data } => self.handle_rtc(id, to, data),
-            ClientMsg::Media { mic, cam } => self.handle_media(id, mic, cam),
+            ClientMsg::Media { mic, cam } => self.handle_media(id, mic, cam, now),
             ClientMsg::Share { on, stream } => self.handle_share(id, on, stream),
             ClientMsg::Record { on } => self.handle_record(id, on),
             ClientMsg::Lock { on } => self.handle_lock(id, on),

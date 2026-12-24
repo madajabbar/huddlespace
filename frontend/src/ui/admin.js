@@ -3,7 +3,24 @@
 import { h } from '../util.js';
 import { api } from '../api.js';
 
-const ACTION_LABEL = {
+export const AUDIT_ACTION_LABEL = {
+  mic_on: '🎙️ Mic menyala',
+  mic_off: '🔇 Mic mati',
+  audit_export: '⬇️ Ekspor log audit',
+  register: 'Daftar akun',
+  daftar_google: 'Daftar lewat Google',
+  login_google: 'Masuk lewat Google',
+  login_google_ditolak: 'Masuk Google ditolak',
+  login_google_ditolak_domain: 'Masuk Google ditolak (domain)',
+  email_verified: 'Email terverifikasi',
+  email_set: 'Email ditautkan/diganti',
+  password_reset: 'Reset password',
+  akun_google_tersambung: 'Akun Google tersambung',
+  toa: '📢 Toa teks',
+  announce_voice: '📢 Pengumuman suara (podium)',
+  toa_stop_admin: '📢 Toa dimatikan admin',
+  mediashare_set: 'Media bersama dipasang/diganti',
+  mediashare_close: 'Media bersama ditutup',
   room_lock: '🔒 Mengunci ruangan',
   room_unlock: '🔓 Membuka kunci',
   room_force_unlock: '🛠️ Buka paksa (admin)',
@@ -48,8 +65,18 @@ export function shiftDate(iso, days) {
 export function attendanceRangeError(from, to) {
   if (!from || !to) return 'Pilih tanggal awal dan tanggal akhir dulu.';
   if (from > to) return 'Tanggal awal tidak boleh setelah tanggal akhir.';
-  if (shiftDate(from, 366) <= to) return 'Rentang report maksimal 366 hari; persempit tanggalnya.';
+  if (shiftDate(from, 366) <= to) return 'Rentang maksimal 366 hari; persempit tanggalnya.';
   return '';
+}
+
+/** Label pengguna report kehadiran: nama + username. */
+export function attendanceUserLabel(d) {
+  return `${d.display_name} (@${d.username})`;
+}
+
+/** Email pengguna report kehadiran; akun lama tanpa email dinyatakan jelas. */
+export function attendanceEmailLabel(d) {
+  return d.email || 'belum ada email';
 }
 
 export function openAdmin({ world, claims, locks = [], onRelease, onUnlock, toast, spaceName = 'HuddleSpace' }) {
@@ -81,7 +108,9 @@ export function openAdmin({ world, claims, locks = [], onRelease, onUnlock, toas
         h('th', {}, 'Keluar terakhir'), h('th', {}, 'Total'), h('th', {}, 'Detail sesi'))),
       h('tbody', {}, ...r.days.map((d) => h('tr', {},
         h('td', {}, d.date),
-        h('td', {}, `${d.display_name} (@${d.username})`, d.running ? h('div', { class: 'att-running' }, '● sedang berjalan') : ''),
+        h('td', {}, attendanceUserLabel(d),
+          h('div', { class: 'att-email' }, attendanceEmailLabel(d)),
+          d.running ? h('div', { class: 'att-running' }, '● sedang berjalan') : ''),
         h('td', {}, d.first_start),
         h('td', {}, d.last_end),
         h('td', {}, h('b', {}, d.total_label)),
@@ -170,6 +199,38 @@ export function openAdmin({ world, claims, locks = [], onRelease, onUnlock, toas
     }
   };
   const roomName = (id) => (world.zones.find((z) => z.id === id) || {}).name || id;
+  // ---- Ekspor log audit ----
+  const auditToday = jakartaToday();
+  const auditFrom = h('input', { type: 'date', value: shiftDate(auditToday, -6), 'aria-label': 'Tanggal awal ekspor log audit' });
+  const auditTo = h('input', { type: 'date', value: auditToday, 'aria-label': 'Tanggal akhir ekspor log audit' });
+  const auditMsg = h('div');
+  const downloadAudit = async (format) => {
+    const bad = attendanceRangeError(auditFrom.value, auditTo.value);
+    auditMsg.innerHTML = '';
+    if (bad) { auditMsg.append(h('div', { class: 'form-error' }, bad)); return; }
+    try {
+      const res = await fetch(
+        `/api/admin/audit/export?from=${auditFrom.value}&to=${auditTo.value}&format=${format}`,
+        { credentials: 'same-origin' });
+      if (!res.ok) {
+        const data = await res.json().catch(() => null);
+        throw new Error((data && data.error) || `Gagal mengunduh (${res.status})`);
+      }
+      const truncated = res.headers.get('x-audit-truncated') === 'true';
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const a = h('a', { href: url, download: `log-audit-${auditFrom.value}-sd-${auditTo.value}.${format}` });
+      document.body.append(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      toast(truncated
+        ? 'Log audit diunduh, tetapi terpotong pada 10.000 baris pertama — persempit rentang tanggal untuk sisanya.'
+        : `Log audit ${format.toUpperCase()} diunduh.`);
+    } catch (e) {
+      auditMsg.append(h('div', { class: 'form-error' }, e.message));
+    }
+  };
   const auditBox = h('div', { class: 'audit-box note' }, 'Memuat log…');
   api('GET', '/api/admin/audit').then((r) => {
     auditBox.innerHTML = '';
@@ -177,8 +238,8 @@ export function openAdmin({ world, claims, locks = [], onRelease, onUnlock, toas
     auditBox.append(h('table', { class: 'claims-table audit' }, h('tbody', {}, ...r.items.slice(0, 40).map((it) => h('tr', {},
       h('td', {}, new Date(it.ts * 1000).toLocaleString('id-ID', { dateStyle: 'short', timeStyle: 'short' })),
       h('td', {}, it.who || 'sistem'),
-      h('td', {}, ACTION_LABEL[it.action] || it.action),
-      h('td', {}, it.action.startsWith('room') || it.action.startsWith('record') ? roomName(it.detail.split(' ')[0]) + (it.detail.includes(' ') ? ' ' + it.detail.slice(it.detail.indexOf(' ') + 1) : '') : it.detail))))));
+      h('td', {}, AUDIT_ACTION_LABEL[it.action] || it.action),
+      h('td', {}, it.action.startsWith('room') || it.action.startsWith('record') || it.action.startsWith('mic_') ? roomName(it.detail.split(' ')[0]) + (it.detail.includes(' ') ? ' ' + it.detail.slice(it.detail.indexOf(' ') + 1) : '') : it.detail))))));
   }).catch((e) => { auditBox.textContent = `Gagal memuat log: ${e.message}`; });
   const usersBox = h('div', { class: 'note' }, 'Memuat pengguna…');
   const renderUsers = (users) => {
@@ -294,6 +355,13 @@ export function openAdmin({ world, claims, locks = [], onRelease, onUnlock, toas
         : [h('tr', {}, h('td', { class: 'note' }, 'Tidak ada ruangan yang terkunci.'))]))),
     h('div', { class: 'note' }, 'Buka paksa tercatat di log audit dan penghuni ruangan diberi tahu.'),
     h('h3', { style: { margin: '20px 0 4px', fontSize: '15px' } }, 'Log audit terbaru'),
+    h('p', { class: 'sub' }, 'Termasuk mic menyala/mati tiap pengguna. Ekspor per rentang tanggal (Asia/Jakarta) berisi waktu WIB, pengguna, peristiwa, dan detail; maksimal 10.000 baris — bila terpotong dinyatakan di file dan di sini. Ekspor tercatat di log audit.'),
+    h('div', { class: 'admin-grid att-range' },
+      h('label', { class: 'field' }, h('span', {}, 'Dari tanggal'), auditFrom),
+      h('label', { class: 'field' }, h('span', {}, 'Sampai tanggal'), auditTo),
+      h('button', { class: 'btn ghost', onclick: () => downloadAudit('csv') }, '⬇ Ekspor CSV'),
+      h('button', { class: 'btn ghost', onclick: () => downloadAudit('json') }, '⬇ Ekspor JSON')),
+    auditMsg,
     auditBox,
     h('div', { class: 'modal-foot' }, h('button', { class: 'btn ghost', onclick: () => close() }, 'Tutup')));
   const wrap = h('div', { class: 'modal-wrap', onclick: (e) => { if (e.target === wrap) close(); } }, modal);

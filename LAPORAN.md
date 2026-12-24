@@ -2207,3 +2207,114 @@ Jangan `docker compose down -v` (volume data kantor).
 - Dua orang sungguhan belum dicoba: bunyi/popup colek di sisi
   penerima, rasa jalan pengirim menyamperin (termasuk penerima yang
   ikut bergerak), dan share layar asli dengan aspek bukan 16:9.
+
+
+## Log mic, ekspor audit, email di report kehadiran (24 Des 2026)
+
+Permintaan Mada 24 Des 2026: log on/off mic, audit log bisa diekspor,
+dan report kehadiran ada emailnya.
+
+### Yang selesai
+
+1. **Log mic_on/mic_off.** Klien tetap melapor keadaan mic/kamera lewat
+   pesan `media` yang sudah ada; server memvalidasi terhadap keadaan
+   yang server tahu. Hanya transisi mic sungguhan yang dicatat ke
+   `audit_log` sebagai `mic_on`/`mic_off` (pengguna, waktu, detail
+   space) — laporan keadaan yang sama diabaikan, perubahan kamera saja
+   tidak membuat catatan mic. Anti-spam per pengguna: maks. 20 transisi
+   mic diterima per 10 detik; transisi berlebih diabaikan server
+   (keadaan tidak berubah, tidak disiarkan, tidak dicatat) sampai
+   jendela bergeser, sedangkan perubahan kamera pada pesan yang sama
+   tetap diproses. Keluar saat mic menyala mencatat `mic_off` dengan
+   detail `keluar` supaya pasangan on/off tidak menggantung. Panel
+   audit admin memberi label Bahasa Indonesia (🎙️ Mic menyala /
+   🔇 Mic mati, plus label untuk peristiwa lain yang sebelumnya tampil
+   sebagai kode mentah).
+2. **Ekspor log audit.** Panel admin bagian log audit kini punya pilihan
+   rentang tanggal + tombol Ekspor CSV/JSON
+   (`GET /api/admin/audit/export?from&to&format=csv|json`, bawaan 7 hari
+   terakhir, maks. rentang 366 hari). Khusus admin ditegakkan server
+   untuk semua format termasuk unduhan (belum masuk 401, bukan admin
+   403). Kolom: waktu WIB (Asia/Jakarta), pengguna, username, peristiwa
+   (label Bahasa Indonesia), kode peristiwa, detail; JSON membawa
+   metadata rentang/zona/batas/`truncated`. Batas 10.000 baris per
+   ekspor: bila rentang lebih besar, ekspor dipotong pada 10.000 baris
+   pertama dan pemotongan dinyatakan di isi file (baris komentar CSV /
+   `note` + `truncated` JSON), header `X-Audit-Truncated`, dan toast
+   panel. Ekspor yang berhasil tercatat di log audit sebagai
+   `audit_export` (format, rentang, jumlah baris) sebelum file dikirim;
+   bila pencatatan gagal, file tidak dikirim. File ekspor tidak memuat
+   catatan ekspornya sendiri; ekspor berikutnya memuatnya.
+3. **Email di report kehadiran semua format.** Email akun dibaca dari
+   `users.email` dan tampil dekat nama pengguna: panel admin (di bawah
+   nama + username; akun tanpa email tertulis "belum ada email"), CSV
+   (kolom `email` setelah `nama`), JSON (field `email`, `null` bila
+   tidak ada), dan Excel 4 sheet (kolom Email setelah Username di
+   Ringkasan, Matriks Harian, Detail Sesi, dan Harian; akun tanpa email
+   tampil "—"). Kolom angka Excel tetap numerik (jam/detik/jumlah sesi
+   dan jam masuk/keluar sebagai pecahan hari), hanya bergeser satu
+   kolom; lebar kolom email 30, freeze pane + kolom cetak berulang
+   Matriks ikut mencakup kolom email.
+
+Tidak ada migrasi database baru dan tidak ada data yang dihapus;
+constraint kamera tidak disentuh.
+
+### Hasil tes
+
+- `cargo test` **193 lolos, 0 gagal** (166 unit + 8 + 19 integrasi),
+  termasuk tes baru: transisi mic tercatat tepat sekali dan laporan
+  keadaan sama diabaikan; spam toggling mic kena rate limit per
+  pengguna (20 diterima, berlebih diabaikan, pengguna lain tidak kena,
+  diterima lagi setelah jendela lewat); keluar saat mic menyala
+  mencatat `mic_off`; label/CSV ekspor audit (waktu WIB, escape,
+  tanda terpotong); query audit per rentang (urutan, batas, baris
+  sistem); ekspor audit admin 200 CSV+JSON, non-admin 403, belum masuk
+  401, ekspor tercatat dan muncul di ekspor berikutnya, tanggal/format
+  tidak valid 400; email di JSON + CSV report; email di Excel
+  (sharedStrings + kolom email teks, angka tetap numerik di kolom
+  barunya pada keempat sheet).
+- `cargo clippy --all-targets -- -D warnings` bersih;
+  `cargo fmt --check` bersih.
+- `npm run build` lolos.
+- Smoke server lokal data sementara terpisah (port 8799, bukan data
+  produksi): `node scripts/smoke.mjs … --tour` **SEMUA PEMERIKSAAN
+  LOLOS** dan `node frontend/scripts/ui-check.mjs …` **SEMUA
+  PEMERIKSAAN UI LOLOS**, termasuk cek baru tombol ekspor audit,
+  pilihan tanggal report + ekspor, label mic Bahasa Indonesia, dan
+  label nama/username/email report.
+
+### Cara menjalankan / deploy
+
+Di server kantor seperti biasa (tab terbuka auto-refresh versi):
+
+```bash
+git pull
+docker compose up -d --build
+```
+
+Jangan `docker compose down -v` (volume data kantor). Tidak ada
+migrasi baru; log mic mulai tercatat sejak versi ini jalan (peristiwa
+sebelumnya tidak ada, bukan berarti mic tidak pernah menyala).
+
+### Checklist manual untuk Mada (setelah deploy)
+
+- [ ] Nyalakan mic, matikan lagi → panel Admin → Log audit terbaru
+  menampilkan "🎙️ Mic menyala" lalu "🔇 Mic mati" atas namamu.
+- [ ] Di bagian log audit pilih rentang tanggal → Ekspor CSV dan
+  Ekspor JSON terunduh; isinya ada baris mic tadi dengan waktu WIB,
+  dan ekspornya sendiri tercatat sebagai "⬇️ Ekspor log audit".
+- [ ] Report kehadiran: email tampil di bawah nama di panel, dan ada
+  di unduhan Excel (keempat sheet), CSV, dan JSON.
+
+### Belum terverifikasi
+
+- Visual panel admin di browser sungguhan (tanpa browser automation):
+  kerapian kolom email + baris ekspor audit di ukuran jendela kantor
+  dan HP.
+- Ekspor rentang yang benar-benar melebihi 10.000 baris di produksi
+  belum dicoba (jalur terpotong dibuktikan tes unit + header/toast,
+  bukan data produksi).
+- Mic sungguhan dua orang: log mengikuti laporan keadaan klien yang
+  divalidasi server; bila track mic mati di tengah jalan tanpa laporan
+  klien (mis. perangkat dicabut), catatan `mic_off` baru muncul saat
+  klien melapor mati atau pengguna keluar.

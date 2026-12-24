@@ -27,7 +27,7 @@ const { MediaUi } = await import('../src/ui/mediaUi.js');
 const { SpaceRecorder, canRecord, recordCanvasSize } = await import('../src/recorder.js');
 const { Panel } = await import('../src/ui/panel.js');
 const { Minimap } = await import('../src/ui/minimap.js');
-const { openAdmin } = await import('../src/ui/admin.js');
+const { openAdmin, AUDIT_ACTION_LABEL, attendanceUserLabel, attendanceEmailLabel } = await import('../src/ui/admin.js');
 const { openPhotoCrop } = await import('../src/ui/photoCrop.js');
 
 let fail = 0;
@@ -271,7 +271,12 @@ ok(adm.textContent.includes('Log audit terbaru') && /Gagal memuat log/.test(adm.
 // Report kehadiran: bagian + pilihan tanggal + tombol unduh tampil; akun uji
 // bukan admin sehingga server menolak (403) dan panel menampilkannya.
 ok(adm.textContent.includes('Report kehadiran harian') && adm.textContent.includes('Unduh CSV') && adm.textContent.includes('Unduh JSON'), 'admin: bagian report kehadiran + tombol unduh CSV/JSON tampil');
-ok(adm.querySelectorAll('input').filter((i) => i.type === 'date').length === 2, 'admin: report punya pilihan tanggal awal & akhir');
+ok(adm.querySelectorAll('input').filter((i) => i.type === 'date').length === 4, 'admin: report + ekspor audit punya pilihan tanggal awal & akhir');
+ok(adm.textContent.includes('Ekspor CSV') && adm.textContent.includes('Ekspor JSON'), 'admin: tombol ekspor log audit CSV/JSON tampil');
+ok(AUDIT_ACTION_LABEL.mic_on.includes('Mic menyala') && AUDIT_ACTION_LABEL.mic_off.includes('Mic mati') && AUDIT_ACTION_LABEL.audit_export.includes('Ekspor log audit'), 'admin: label audit mic menyala/mati + ekspor Bahasa Indonesia');
+ok(attendanceUserLabel({ display_name: 'Sari', username: 'sari' }) === 'Sari (@sari)'
+  && attendanceEmailLabel({ email: 'sari@contoh.test' }) === 'sari@contoh.test'
+  && attendanceEmailLabel({ email: null }) === 'belum ada email', 'admin: report menampilkan nama, username, dan email (atau belum ada email)');
 ok(/Gagal memuat report kehadiran/.test(adm.textContent), 'admin: report kehadiran ditolak server untuk non-admin, ditampilkan tanpa crash');
 adm.remove();
 

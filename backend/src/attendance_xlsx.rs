@@ -157,6 +157,7 @@ fn tanggal_excel(days: i64) -> Result<ExcelDateTime, XlsxError> {
 struct PersonSummary {
     username: String,
     display_name: String,
+    email: Option<String>,
     total_seconds: i64,
     days_present: usize,
     session_count: usize,
@@ -174,6 +175,7 @@ fn summarize(report: &Report) -> Vec<PersonSummary> {
         let entry = map.entry(day.user_id).or_insert_with(|| PersonSummary {
             username: day.username.clone(),
             display_name: day.display_name.clone(),
+            email: day.email.clone(),
             total_seconds: 0,
             days_present: 0,
             session_count: 0,
@@ -185,6 +187,9 @@ fn summarize(report: &Report) -> Vec<PersonSummary> {
         // Nama terbaru menang (baris report urut tanggal menaik).
         entry.username = day.username.clone();
         entry.display_name = day.display_name.clone();
+        if day.email.is_some() {
+            entry.email = day.email.clone();
+        }
         entry.total_seconds += day.total_seconds;
         entry.days_present += 1;
         entry.session_count += day.session_count;
@@ -222,6 +227,15 @@ fn summarize(report: &Report) -> Vec<PersonSummary> {
             .then_with(|| a.username.cmp(&b.username))
     });
     people
+}
+
+/// Email untuk sel Excel; akun tanpa email ditampilkan "—" (bukan kosong
+/// membingungkan, dan tetap teks biasa bukan angka).
+fn email_label(email: &Option<String>) -> &str {
+    match email.as_deref() {
+        Some(e) if !e.trim().is_empty() => e,
+        _ => "—",
+    }
 }
 
 /// (tanggal, total detik semua orang) hari tersibuk; seri -> paling awal.
@@ -522,9 +536,10 @@ fn write_empty_row(
 
 // ---------- sheet Ringkasan ----------
 
-const RINGKASAN_HEADERS: [&str; 9] = [
+const RINGKASAN_HEADERS: [&str; 10] = [
     "Nama",
     "Username",
+    "Email",
     "Total jam",
     "Total durasi",
     "Hari hadir",
@@ -533,7 +548,7 @@ const RINGKASAN_HEADERS: [&str; 9] = [
     "Keluar paling akhir",
     "Jumlah sesi",
 ];
-const RINGKASAN_WIDTHS: [f64; 9] = [27.0, 19.0, 13.0, 17.0, 11.0, 16.0, 16.0, 16.0, 12.0];
+const RINGKASAN_WIDTHS: [f64; 10] = [27.0, 19.0, 30.0, 13.0, 17.0, 11.0, 16.0, 16.0, 16.0, 12.0];
 
 fn write_ringkasan(
     ws: &mut Worksheet,
@@ -575,7 +590,7 @@ fn write_ringkasan(
         ),
         ("HARI TERSIBUK", KpiValue::Text(busiest)),
     ];
-    let card_cols: [(u16, u16); 4] = [(0, 1), (2, 3), (4, 5), (6, 8)];
+    let card_cols: [(u16, u16); 4] = [(0, 1), (2, 3), (4, 5), (6, 9)];
     let label_row = TITLE_ROWS;
     let value_row = TITLE_ROWS + 1;
     ws.set_row_height(label_row, 18.0)?;
@@ -631,9 +646,15 @@ fn write_ringkasan(
             &person.username,
             &data_fmt(band).set_font_color(Color::RGB(MUTED)),
         )?;
-        ws.write_number_with_format(
+        ws.write_string_with_format(
             row,
             2,
+            email_label(&person.email),
+            &data_fmt(band).set_font_color(Color::RGB(MUTED)),
+        )?;
+        ws.write_number_with_format(
+            row,
+            3,
             hours,
             &data_fmt(band)
                 .set_bold()
@@ -642,13 +663,13 @@ fn write_ringkasan(
         )?;
         ws.write_string_with_format(
             row,
-            3,
+            4,
             durasi_terbaca(person.total_seconds),
             &data_fmt(band),
         )?;
         ws.write_number_with_format(
             row,
-            4,
+            5,
             person.days_present as f64,
             &data_fmt(band)
                 .set_align(FormatAlign::Center)
@@ -656,7 +677,7 @@ fn write_ringkasan(
         )?;
         ws.write_number_with_format(
             row,
-            5,
+            6,
             avg,
             &data_fmt(band)
                 .set_align(FormatAlign::Center)
@@ -664,7 +685,7 @@ fn write_ringkasan(
         )?;
         ws.write_number_with_format(
             row,
-            6,
+            7,
             waktu_excel(&person.earliest_start),
             &data_fmt(band)
                 .set_align(FormatAlign::Center)
@@ -672,7 +693,7 @@ fn write_ringkasan(
         )?;
         ws.write_number_with_format(
             row,
-            7,
+            8,
             waktu_excel(&person.latest_end),
             &data_fmt(band)
                 .set_align(FormatAlign::Center)
@@ -680,7 +701,7 @@ fn write_ringkasan(
         )?;
         ws.write_number_with_format(
             row,
-            8,
+            9,
             person.session_count as f64,
             &data_fmt(band)
                 .set_align(FormatAlign::Center)
@@ -693,31 +714,32 @@ fn write_ringkasan(
     let total_row = row;
     ws.set_row_height(total_row, 22.0)?;
     let label = format!("TOTAL ({} orang)", people.len());
-    ws.merge_range(total_row, 0, total_row, 1, &label, &total_fmt())?;
+    ws.merge_range(total_row, 0, total_row, 2, &label, &total_fmt())?;
     ws.write_blank(total_row, 1, &total_fmt())?;
+    ws.write_blank(total_row, 2, &total_fmt())?;
     ws.write_number_with_format(
         total_row,
-        2,
+        3,
         total_hours,
         &total_fmt().set_num_format("0.00"),
     )?;
-    ws.write_string_with_format(total_row, 3, durasi_terbaca(total_seconds), &total_fmt())?;
+    ws.write_string_with_format(total_row, 4, durasi_terbaca(total_seconds), &total_fmt())?;
     let person_days: usize = people.iter().map(|p| p.days_present).sum();
     ws.write_number_with_format(
         total_row,
-        4,
+        5,
         person_days as f64,
         &total_fmt()
             .set_align(FormatAlign::Center)
             .set_num_format("0"),
     )?;
-    for col in 5..=7 {
+    for col in 6..=8 {
         ws.write_blank(total_row, col, &total_fmt())?;
     }
     let sessions: usize = people.iter().map(|p| p.session_count).sum();
     ws.write_number_with_format(
         total_row,
-        8,
+        9,
         sessions as f64,
         &total_fmt()
             .set_align(FormatAlign::Center)
@@ -749,12 +771,13 @@ fn write_matriks(
     people: &[PersonSummary],
 ) -> Result<(), XlsxError> {
     let dates: Vec<i64> = (from_days..=to_days).collect();
-    let first_date_col: u16 = 2;
+    let first_date_col: u16 = 3;
     let total_col = first_date_col + dates.len() as u16;
     let last_col = total_col;
 
     ws.set_column_width(0, 27.0)?;
     ws.set_column_width(1, 19.0)?;
+    ws.set_column_width(2, 30.0)?;
     for i in 0..dates.len() {
         ws.set_column_width(first_date_col + i as u16, 10.5)?;
     }
@@ -765,6 +788,7 @@ fn write_matriks(
     ws.set_row_height(header_row, 38.0)?;
     ws.write_string_with_format(header_row, 0, "Nama", &fmts.header_left)?;
     ws.write_string_with_format(header_row, 1, "Username", &fmts.header)?;
+    ws.write_string_with_format(header_row, 2, "Email", &fmts.header)?;
     for (i, days) in dates.iter().enumerate() {
         let col = first_date_col + i as u16;
         let weekend = matches!(weekday(*days), 0 | 6);
@@ -791,6 +815,12 @@ fn write_matriks(
             row,
             1,
             &person.username,
+            &data_fmt(band).set_font_color(Color::RGB(MUTED)),
+        )?;
+        ws.write_string_with_format(
+            row,
+            2,
+            email_label(&person.email),
             &data_fmt(band).set_font_color(Color::RGB(MUTED)),
         )?;
         for (j, days) in dates.iter().enumerate() {
@@ -844,11 +874,12 @@ fn write_matriks(
         total_row,
         0,
         total_row,
-        1,
+        2,
         "TOTAL jam per hari",
         &total_fmt(),
     )?;
     ws.write_blank(total_row, 1, &total_fmt())?;
+    ws.write_blank(total_row, 2, &total_fmt())?;
     let mut grand_seconds: i64 = 0;
     for (j, days) in dates.iter().enumerate() {
         let col = first_date_col + j as u16;
@@ -882,8 +913,9 @@ fn write_matriks(
     let count_fmt = data_fmt(false)
         .set_italic()
         .set_font_color(Color::RGB(MUTED));
-    ws.merge_range(count_row, 0, count_row, 1, "Orang hadir", &count_fmt)?;
+    ws.merge_range(count_row, 0, count_row, 2, "Orang hadir", &count_fmt)?;
     ws.write_blank(count_row, 1, &count_fmt)?;
+    ws.write_blank(count_row, 2, &count_fmt)?;
     for (j, days) in dates.iter().enumerate() {
         let col = first_date_col + j as u16;
         let key = format_date(*days);
@@ -913,15 +945,16 @@ fn write_matriks(
     )?;
 
     ws.set_zoom(90);
-    finish_sheet(ws, header_row, count_row, last_col, 2, Some((0, 1)))
+    finish_sheet(ws, header_row, count_row, last_col, 3, Some((0, 2)))
 }
 
 // ---------- sheet Detail Sesi ----------
 
-const DETAIL_HEADERS: [&str; 10] = [
+const DETAIL_HEADERS: [&str; 11] = [
     "Tanggal",
     "Nama",
     "Username",
+    "Email",
     "Mulai",
     "Selesai",
     "Durasi (jam)",
@@ -930,7 +963,9 @@ const DETAIL_HEADERS: [&str; 10] = [
     "Sedang berjalan",
     "Keterangan",
 ];
-const DETAIL_WIDTHS: [f64; 10] = [16.0, 27.0, 19.0, 11.0, 11.0, 13.0, 17.0, 30.0, 15.0, 30.0];
+const DETAIL_WIDTHS: [f64; 11] = [
+    16.0, 27.0, 19.0, 30.0, 11.0, 11.0, 13.0, 17.0, 30.0, 15.0, 30.0,
+];
 
 fn write_detail(
     ws: &mut Worksheet,
@@ -987,9 +1022,15 @@ fn write_detail(
             &day.username,
             &data_fmt(band).set_font_color(Color::RGB(MUTED)),
         )?;
-        ws.write_number_with_format(
+        ws.write_string_with_format(
             row,
             3,
+            email_label(&day.email),
+            &data_fmt(band).set_font_color(Color::RGB(MUTED)),
+        )?;
+        ws.write_number_with_format(
+            row,
+            4,
             waktu_excel(&slice.start),
             &data_fmt(band)
                 .set_align(FormatAlign::Center)
@@ -997,7 +1038,7 @@ fn write_detail(
         )?;
         ws.write_number_with_format(
             row,
-            4,
+            5,
             waktu_excel(&slice.end),
             &data_fmt(band)
                 .set_align(FormatAlign::Center)
@@ -1005,15 +1046,15 @@ fn write_detail(
         )?;
         ws.write_number_with_format(
             row,
-            5,
+            6,
             jam_dari_detik(slice.seconds),
             &data_fmt(band)
                 .set_bold()
                 .set_align(FormatAlign::Center)
                 .set_num_format("0.00"),
         )?;
-        ws.write_string_with_format(row, 6, durasi_terbaca(slice.seconds), &data_fmt(band))?;
-        ws.write_string_with_format(row, 7, &slice.end_reason, &data_fmt(band).set_text_wrap())?;
+        ws.write_string_with_format(row, 7, durasi_terbaca(slice.seconds), &data_fmt(band))?;
+        ws.write_string_with_format(row, 8, &slice.end_reason, &data_fmt(band).set_text_wrap())?;
         let running_fmt = if slice.running {
             data_fmt(band)
                 .set_bold()
@@ -1024,7 +1065,7 @@ fn write_detail(
         .set_align(FormatAlign::Center);
         ws.write_string_with_format(
             row,
-            8,
+            9,
             if slice.running { "Ya" } else { "Tidak" },
             &running_fmt,
         )?;
@@ -1036,7 +1077,7 @@ fn write_detail(
         };
         ws.write_string_with_format(
             row,
-            9,
+            10,
             keterangan,
             &data_fmt(band)
                 .set_font_color(Color::RGB(MUTED))
@@ -1057,10 +1098,11 @@ fn write_detail(
 
 // ---------- sheet Harian ----------
 
-const HARIAN_HEADERS: [&str; 10] = [
+const HARIAN_HEADERS: [&str; 11] = [
     "Tanggal",
     "Nama",
     "Username",
+    "Email",
     "Masuk pertama",
     "Keluar terakhir",
     "Total jam",
@@ -1069,7 +1111,9 @@ const HARIAN_HEADERS: [&str; 10] = [
     "Jumlah sesi",
     "Sedang berjalan",
 ];
-const HARIAN_WIDTHS: [f64; 10] = [16.0, 27.0, 19.0, 15.0, 16.0, 12.0, 17.0, 12.0, 12.0, 15.0];
+const HARIAN_WIDTHS: [f64; 11] = [
+    16.0, 27.0, 19.0, 30.0, 15.0, 16.0, 12.0, 17.0, 12.0, 12.0, 15.0,
+];
 
 fn write_harian(
     ws: &mut Worksheet,
@@ -1108,9 +1152,15 @@ fn write_harian(
             &day.username,
             &data_fmt(band).set_font_color(Color::RGB(MUTED)),
         )?;
-        ws.write_number_with_format(
+        ws.write_string_with_format(
             row,
             3,
+            email_label(&day.email),
+            &data_fmt(band).set_font_color(Color::RGB(MUTED)),
+        )?;
+        ws.write_number_with_format(
+            row,
+            4,
             waktu_excel(&day.first_start),
             &data_fmt(band)
                 .set_align(FormatAlign::Center)
@@ -1118,7 +1168,7 @@ fn write_harian(
         )?;
         ws.write_number_with_format(
             row,
-            4,
+            5,
             waktu_excel(&day.last_end),
             &data_fmt(band)
                 .set_align(FormatAlign::Center)
@@ -1126,17 +1176,17 @@ fn write_harian(
         )?;
         ws.write_number_with_format(
             row,
-            5,
+            6,
             jam_dari_detik(day.total_seconds),
             &data_fmt(band)
                 .set_bold()
                 .set_align(FormatAlign::Center)
                 .set_num_format("0.00"),
         )?;
-        ws.write_string_with_format(row, 6, durasi_terbaca(day.total_seconds), &data_fmt(band))?;
+        ws.write_string_with_format(row, 7, durasi_terbaca(day.total_seconds), &data_fmt(band))?;
         ws.write_number_with_format(
             row,
-            7,
+            8,
             day.total_seconds as f64,
             &data_fmt(band)
                 .set_align(FormatAlign::Center)
@@ -1144,7 +1194,7 @@ fn write_harian(
         )?;
         ws.write_number_with_format(
             row,
-            8,
+            9,
             day.session_count as f64,
             &data_fmt(band)
                 .set_align(FormatAlign::Center)
@@ -1160,7 +1210,7 @@ fn write_harian(
         .set_align(FormatAlign::Center);
         ws.write_string_with_format(
             row,
-            9,
+            10,
             if day.running { "Ya" } else { "Tidak" },
             &running_fmt,
         )?;
@@ -1170,33 +1220,33 @@ fn write_harian(
     let total_row = row;
     ws.set_row_height(total_row, 22.0)?;
     let total_seconds: i64 = report.days.iter().map(|d| d.total_seconds).sum();
-    ws.merge_range(total_row, 0, total_row, 4, "TOTAL", &total_fmt())?;
-    for col in 1..=4 {
+    ws.merge_range(total_row, 0, total_row, 5, "TOTAL", &total_fmt())?;
+    for col in 1..=5 {
         ws.write_blank(total_row, col, &total_fmt())?;
     }
     ws.write_number_with_format(
         total_row,
-        5,
+        6,
         jam_dari_detik(total_seconds),
         &total_fmt().set_num_format("0.00"),
     )?;
-    ws.write_string_with_format(total_row, 6, durasi_terbaca(total_seconds), &total_fmt())?;
+    ws.write_string_with_format(total_row, 7, durasi_terbaca(total_seconds), &total_fmt())?;
     ws.write_number_with_format(
         total_row,
-        7,
+        8,
         total_seconds as f64,
         &total_fmt().set_num_format("0"),
     )?;
     let sessions: usize = report.days.iter().map(|d| d.session_count).sum();
     ws.write_number_with_format(
         total_row,
-        8,
+        9,
         sessions as f64,
         &total_fmt()
             .set_align(FormatAlign::Center)
             .set_num_format("0"),
     )?;
-    ws.write_blank(total_row, 9, &total_fmt())?;
+    ws.write_blank(total_row, 10, &total_fmt())?;
 
     let filter_last = if report.days.is_empty() {
         header_row
@@ -1321,6 +1371,7 @@ mod tests {
             user_id,
             username: username.to_string(),
             display_name: name.to_string(),
+            email: (username == "sari").then(|| "sari@contoh.test".to_string()),
             started_at: start,
             ended_at: end,
             end_reason: reason.map(str::to_string),
@@ -1410,6 +1461,9 @@ mod tests {
         assert_eq!(people.len(), 2);
         let sari = &people[0];
         assert_eq!(sari.username, "sari");
+        assert_eq!(sari.email.as_deref(), Some("sari@contoh.test"));
+        assert_eq!(email_label(&sari.email), "sari@contoh.test");
+        assert_eq!(email_label(&None), "—");
         assert_eq!(sari.total_seconds, 27_000);
         assert_eq!(sari.days_present, 2);
         assert_eq!(sari.session_count, 3);
@@ -1459,6 +1513,8 @@ mod tests {
             "Laporan Kehadiran",
             "KANTOR PUSAT",
             "Sari Wulandari",
+            "Email",
+            "sari@contoh.test",
             "HARI TERSIBUK",
             "TOTAL (2 orang)",
             "Pencatatan kehadiran dimulai sejak fitur report terpasang",
@@ -1477,30 +1533,33 @@ mod tests {
         assert_eq!(cell_number(&ringkasan, "A8"), Some(2.0), "total orang");
         assert_eq!(cell_number(&ringkasan, "C8"), Some(10.5), "total jam KPI");
         assert_eq!(cell_number(&ringkasan, "E8"), Some(5.25), "rata-rata/orang");
-        assert_eq!(cell_number(&ringkasan, "C11"), Some(7.5), "total jam Sari");
-        assert_eq!(cell_number(&ringkasan, "C12"), Some(3.0), "total jam Bima");
-        assert_eq!(cell_number(&ringkasan, "C13"), Some(10.5), "baris total");
-        assert_eq!(cell_number(&ringkasan, "E11"), Some(2.0), "hari hadir");
-        assert_eq!(cell_number(&ringkasan, "F11"), Some(3.75), "rata-rata/hari");
-        assert_eq!(cell_number(&ringkasan, "I11"), Some(3.0), "jumlah sesi");
+        // Kolom C = Email (teks), angka mulai kolom D.
+        assert_eq!(cell_number(&ringkasan, "C11"), None, "email bukan angka");
+        assert_eq!(cell_number(&ringkasan, "D11"), Some(7.5), "total jam Sari");
+        assert_eq!(cell_number(&ringkasan, "D12"), Some(3.0), "total jam Bima");
+        assert_eq!(cell_number(&ringkasan, "D13"), Some(10.5), "baris total");
+        assert_eq!(cell_number(&ringkasan, "F11"), Some(2.0), "hari hadir");
+        assert_eq!(cell_number(&ringkasan, "G11"), Some(3.75), "rata-rata/hari");
+        assert_eq!(cell_number(&ringkasan, "J11"), Some(3.0), "jumlah sesi");
         // Jam masuk paling awal 08:00 sebagai pecahan hari numerik.
-        let masuk = cell_number(&ringkasan, "G11").expect("jam masuk numerik");
+        let masuk = cell_number(&ringkasan, "H11").expect("jam masuk numerik");
         assert!((masuk - 8.0 / 24.0).abs() < 1e-9, "{masuk}");
         assert!(ringkasan.contains("state=\"frozen\""), "header beku");
         assert!(ringkasan.contains("<autoFilter"), "filter ringkasan");
         assert!(ringkasan.contains("<mergeCell"), "blok judul/kartu merge");
 
-        // Matriks: data mulai baris 8; C=22 Des, D=23 Des, E=total.
+        // Matriks: data mulai baris 8; C=Email, D=22 Des, E=23 Des, F=total.
         let matriks = unzip(&bytes, "xl/worksheets/sheet2.xml");
-        assert_eq!(cell_number(&matriks, "C8"), Some(2.0));
-        assert_eq!(cell_number(&matriks, "D8"), Some(5.5));
-        assert_eq!(cell_number(&matriks, "E8"), Some(7.5));
-        assert_eq!(cell_number(&matriks, "C9"), None, "tidak hadir = kosong");
-        assert_eq!(cell_number(&matriks, "D9"), Some(3.0));
-        assert_eq!(cell_number(&matriks, "C10"), Some(2.0), "total per hari");
-        assert_eq!(cell_number(&matriks, "D10"), Some(8.5));
+        assert_eq!(cell_number(&matriks, "C8"), None, "email bukan angka");
+        assert_eq!(cell_number(&matriks, "D8"), Some(2.0));
+        assert_eq!(cell_number(&matriks, "E8"), Some(5.5));
+        assert_eq!(cell_number(&matriks, "F8"), Some(7.5));
+        assert_eq!(cell_number(&matriks, "D9"), None, "tidak hadir = kosong");
+        assert_eq!(cell_number(&matriks, "E9"), Some(3.0));
+        assert_eq!(cell_number(&matriks, "D10"), Some(2.0), "total per hari");
+        assert_eq!(cell_number(&matriks, "E10"), Some(8.5));
         assert_eq!(
-            cell_number(&matriks, "E10"),
+            cell_number(&matriks, "F10"),
             Some(10.5),
             "total keseluruhan"
         );
@@ -1509,22 +1568,24 @@ mod tests {
         assert!(matriks.contains("orientation=\"landscape\""), "landscape");
         assert!(matriks.contains("state=\"frozen\""), "header+nama beku");
 
-        // Detail Sesi: 5 potongan, durasi jam numerik kolom F.
+        // Detail Sesi: 5 potongan, email kolom D (teks), durasi jam numerik kolom G.
         let detail = unzip(&bytes, "xl/worksheets/sheet3.xml");
-        assert_eq!(cell_number(&detail, "F8"), Some(2.0), "22 Des 22:00-24:00");
+        assert_eq!(cell_number(&detail, "D8"), None, "email bukan angka");
+        assert_eq!(cell_number(&detail, "G8"), Some(2.0), "22 Des 22:00-24:00");
         assert_eq!(
-            cell_number(&detail, "F9"),
+            cell_number(&detail, "G9"),
             Some(1.5),
             "lanjutan 00:00-01:30"
         );
-        assert_eq!(cell_number(&detail, "F10"), Some(4.0), "08:00-12:00");
+        assert_eq!(cell_number(&detail, "G10"), Some(4.0), "08:00-12:00");
         assert!(detail.contains("<autoFilter"), "filter detail");
         assert!(detail.contains("state=\"frozen\""), "header beku detail");
 
-        // Harian: total jam kolom F, total baris terakhir.
+        // Harian: email kolom D (teks), total jam kolom G, total baris terakhir.
         let harian = unzip(&bytes, "xl/worksheets/sheet4.xml");
-        assert_eq!(cell_number(&harian, "F8"), Some(2.0));
-        assert_eq!(cell_number(&harian, "F11"), Some(10.5), "total harian");
+        assert_eq!(cell_number(&harian, "D8"), None, "email bukan angka");
+        assert_eq!(cell_number(&harian, "G8"), Some(2.0));
+        assert_eq!(cell_number(&harian, "G11"), Some(10.5), "total harian");
         assert!(harian.contains("<autoFilter"), "filter harian");
     }
 

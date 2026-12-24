@@ -63,17 +63,56 @@ impl Hub {
         )
     }
 
-    pub(super) fn handle_media(&mut self, id: PlayerId, mic: bool, cam: bool) -> Outbox {
-        let p = self.players.get_mut(&id).unwrap();
-        if p.mic == mic && p.cam == cam {
-            return vec![];
+    /// Laporan keadaan mic/kamera dari klien. Server yang memvalidasi:
+    /// hanya transisi mic sungguhan (keadaan berubah dari yang server
+    /// tahu) yang dicatat ke log audit sebagai mic_on/mic_off; laporan
+    /// keadaan yang sama diabaikan. Transisi mic dibatasi per pengguna
+    /// (anti-spam, lihat MIC_CHANGE_*): transisi berlebih diabaikan
+    /// seluruhnya — keadaan tidak berubah dan tidak dicatat — sedangkan
+    /// perubahan kamera pada pesan yang sama tetap diproses.
+    pub(super) fn handle_media(
+        &mut self,
+        id: PlayerId,
+        mic: bool,
+        cam: bool,
+        now: Instant,
+    ) -> Outbox {
+        let mic_transition = {
+            let p = self.players.get_mut(&id).unwrap();
+            if p.mic == mic && p.cam == cam {
+                return vec![];
+            }
+            let mut transition = None;
+            if p.mic != mic {
+                while p
+                    .mic_change_times
+                    .front()
+                    .is_some_and(|t| now.duration_since(*t) >= super::MIC_CHANGE_WINDOW)
+                {
+                    p.mic_change_times.pop_front();
+                }
+                if p.mic_change_times.len() < super::MIC_CHANGE_MAX_IN_WINDOW {
+                    p.mic_change_times.push_back(now);
+                    p.mic = mic;
+                    transition = Some((mic, space_label(&p.space)));
+                }
+                // Berlebih: mic diabaikan, kamera di bawah tetap diproses.
+            }
+            if p.cam == cam && transition.is_none() {
+                return vec![];
+            }
+            p.cam = cam;
+            transition
+        };
+        if let Some((on, label)) = mic_transition {
+            let _ = self
+                .db
+                .audit(Some(id), if on { "mic_on" } else { "mic_off" }, &label);
         }
-        p.mic = mic;
-        p.cam = cam;
         let mut out = self.media_msg(id);
         // Pengumum menyalakan/mematikan mic saat toa aktif: status toa.mic ikut berubah.
         if self.toa_holder() == Some(id) {
-            out.extend(self.toa_msg(Instant::now()));
+            out.extend(self.toa_msg(now));
         }
         out
     }
@@ -370,6 +409,108 @@ mod tests {
                 }
             )
             .is_empty()
+        );
+    }
+
+    #[test]
+    fn mic_transitions_audited_once_same_state_ignored() {
+        let mut t = setup(2);
+        let media = |mic, cam| ClientMsg::Media { mic, cam };
+        // Mic menyala: satu mic_on untuk pengguna 2.
+        t.send(2, media(true, false));
+        // Laporan keadaan sama berulang: diabaikan, tanpa catatan baru.
+        t.send(2, media(true, false));
+        t.send(2, media(true, false));
+        // Kamera berubah, mic tetap: disiarkan, tetapi bukan transisi mic.
+        let out = t.send(2, media(true, true));
+        assert_eq!(media_of(&out, 2), Some((true, true, false, false)));
+        // Mic mati: satu mic_off.
+        t.send(2, media(false, true));
+        t.send(2, media(false, true));
+        let log = t.db.recent_audit(20).unwrap();
+        let mic_log: Vec<_> = log
+            .iter()
+            .filter(|a| a.action == "mic_on" || a.action == "mic_off")
+            .collect();
+        assert_eq!(
+            mic_log.len(),
+            2,
+            "tepat satu mic_on + satu mic_off: {log:?}"
+        );
+        // Paling baru dulu: mic_off, lalu mic_on; keduanya milik pengguna 2.
+        assert_eq!(mic_log[0].action, "mic_off");
+        assert_eq!(mic_log[1].action, "mic_on");
+        assert!(mic_log.iter().all(|a| a.user_id == Some(2)));
+    }
+
+    #[test]
+    fn mic_toggle_spam_rate_limited_per_user() {
+        let mut t = setup(2);
+        // 25 toggling cepat (tes menggeser waktu 400 ms per pesan):
+        // 20 transisi pertama diterima + tercatat, sisanya diabaikan
+        // server (keadaan mic tidak berubah) sampai jendela bergeser.
+        for i in 0..25 {
+            t.send(
+                2,
+                ClientMsg::Media {
+                    mic: i % 2 == 0,
+                    cam: false,
+                },
+            );
+        }
+        let log = t.db.recent_audit(50).unwrap();
+        let n = log
+            .iter()
+            .filter(|a| a.action == "mic_on" || a.action == "mic_off")
+            .count();
+        assert_eq!(n, super::super::MIC_CHANGE_MAX_IN_WINDOW);
+        // Transisi ke-20 berakhir di mic mati; percobaan berlebih tidak
+        // mengubah keadaan yang server tahu.
+        assert!(!t.h.players[&2].mic);
+        // Pengguna lain tidak ikut kena batas.
+        t.send(
+            1,
+            ClientMsg::Media {
+                mic: true,
+                cam: false,
+            },
+        );
+        assert!(t.h.players[&1].mic);
+        // Setelah jendela 10 detik lewat, toggling diterima lagi.
+        t.t += Duration::from_secs(11);
+        t.send(
+            2,
+            ClientMsg::Media {
+                mic: true,
+                cam: false,
+            },
+        );
+        assert!(t.h.players[&2].mic);
+        let log = t.db.recent_audit(50).unwrap();
+        assert_eq!(
+            log.iter()
+                .filter(|a| a.user_id == Some(2) && (a.action == "mic_on" || a.action == "mic_off"))
+                .count(),
+            super::super::MIC_CHANGE_MAX_IN_WINDOW + 1
+        );
+    }
+
+    #[test]
+    fn leaving_with_mic_on_logs_mic_off() {
+        let mut t = setup(1);
+        t.send(
+            1,
+            ClientMsg::Media {
+                mic: true,
+                cam: false,
+            },
+        );
+        t.h.leave(1);
+        let log = t.db.recent_audit(10).unwrap();
+        assert!(
+            log.iter()
+                .any(|a| a.action == "mic_off" && a.detail == "keluar"),
+            "{log:?}"
         );
     }
 

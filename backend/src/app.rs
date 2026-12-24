@@ -30,7 +30,7 @@ use tower_http::{
 };
 
 use crate::{
-    attendance, attendance_xlsx,
+    attendance, attendance_xlsx, audit,
     auth::{self, LoginLimiter, RateLimiter},
     avatar::Avatar,
     brand,
@@ -357,6 +357,7 @@ pub fn router(state: AppState) -> Router {
         .route("/api/world", get(world))
         .route("/api/admin/desk-grid", put(admin_desk_grid))
         .route("/api/admin/audit", get(admin_audit))
+        .route("/api/admin/audit/export", get(admin_audit_export))
         .route("/api/admin/space-name", put(admin_space_name))
         .route("/api/admin/users", get(admin_users))
         .route("/api/admin/attendance", get(admin_attendance))
@@ -2653,6 +2654,133 @@ async fn admin_audit(State(state): State<AppState>, headers: HeaderMap) -> Respo
             api_error(StatusCode::INTERNAL_SERVER_ERROR, "gagal membaca log")
         }
     }
+}
+
+#[derive(Deserialize)]
+struct AuditExportQuery {
+    /// Tanggal awal inklusif "YYYY-MM-DD" (Asia/Jakarta). Bawaan: 6 hari
+    /// sebelum tanggal akhir.
+    from: Option<String>,
+    /// Tanggal akhir inklusif "YYYY-MM-DD" (Asia/Jakarta). Bawaan: hari ini.
+    to: Option<String>,
+    /// "csv" (bawaan) atau "json".
+    format: Option<String>,
+}
+
+/// Ekspor log audit per rentang tanggal (khusus admin, ditegakkan server
+/// untuk semua format termasuk unduhan): kolom waktu WIB, pengguna,
+/// peristiwa, detail. Maks. `audit::AUDIT_EXPORT_LIMIT` baris; bila
+/// terpotong dinyatakan di isi file + header `X-Audit-Truncated`.
+/// Ekspor yang berhasil tercatat di log audit (`audit_export`) sebelum
+/// file dikirim; bila pencatatan gagal, file tidak dikirim.
+async fn admin_audit_export(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(q): Query<AuditExportQuery>,
+) -> Response {
+    let admin = match require_admin(&state, &headers) {
+        Ok(u) => u,
+        Err(r) => return r,
+    };
+    let now = crate::db::now_secs();
+    let to_days = match q.to.as_deref() {
+        Some(s) => match attendance::parse_date(s) {
+            Some(d) => d,
+            None => {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "tanggal akhir tidak valid, pakai format YYYY-MM-DD",
+                );
+            }
+        },
+        None => attendance::jakarta_day(now),
+    };
+    let from_days = match q.from.as_deref() {
+        Some(s) => match attendance::parse_date(s) {
+            Some(d) => d,
+            None => {
+                return api_error(
+                    StatusCode::BAD_REQUEST,
+                    "tanggal awal tidak valid, pakai format YYYY-MM-DD",
+                );
+            }
+        },
+        None => to_days - 6,
+    };
+    if from_days > to_days {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "tanggal awal tidak boleh setelah tanggal akhir",
+        );
+    }
+    if to_days - from_days > 365 {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "rentang ekspor maksimal 366 hari; persempit tanggalnya",
+        );
+    }
+    let format = q.format.as_deref().unwrap_or("csv");
+    if format != "csv" && format != "json" {
+        return api_error(StatusCode::BAD_REQUEST, "format harus csv atau json");
+    }
+    // Minta satu baris lebih dari batas untuk mendeteksi pemotongan.
+    let mut rows = match state.db.audit_between(
+        attendance::day_start_ts(from_days),
+        attendance::day_start_ts(to_days + 1),
+        audit::AUDIT_EXPORT_LIMIT as i64 + 1,
+    ) {
+        Ok(r) => r,
+        Err(e) => {
+            tracing::error!("ekspor audit gagal dibaca: {e}");
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "gagal membaca log audit");
+        }
+    };
+    let truncated = rows.len() > audit::AUDIT_EXPORT_LIMIT;
+    rows.truncate(audit::AUDIT_EXPORT_LIMIT);
+    let from = attendance::format_date(from_days);
+    let to = attendance::format_date(to_days);
+    let export = audit::build_export(&rows, &from, &to, truncated);
+    let filename = format!("log-audit-{from}-sd-{to}.{format}");
+    // Catat dulu, baru kirim: ekspor tanpa jejak audit tidak boleh keluar.
+    let detail = format!(
+        "{format} {from} s.d. {to}, {} baris{}",
+        export.rows,
+        if truncated {
+            " (terpotong, batas 10000)"
+        } else {
+            ""
+        }
+    );
+    if let Err(e) = state.db.audit(Some(admin.id), "audit_export", &detail) {
+        tracing::error!("catat ekspor audit gagal: {e}");
+        return api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "gagal mencatat ekspor log audit",
+        );
+    }
+    let rows_count = export.rows;
+    let mut res = if format == "json" {
+        Json(export).into_response()
+    } else {
+        let mut r = audit::export_csv(&export).into_response();
+        r.headers_mut().insert(
+            header::CONTENT_TYPE,
+            HeaderValue::from_static("text/csv; charset=utf-8"),
+        );
+        r
+    };
+    if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"{filename}\"")) {
+        res.headers_mut().insert(header::CONTENT_DISPOSITION, v);
+    }
+    if let Ok(v) = HeaderValue::from_str(&rows_count.to_string()) {
+        res.headers_mut()
+            .insert(header::HeaderName::from_static("x-audit-rows"), v);
+    }
+    res.headers_mut().insert(
+        header::HeaderName::from_static("x-audit-truncated"),
+        HeaderValue::from_static(if truncated { "true" } else { "false" }),
+    );
+    res
 }
 
 fn require_admin(state: &AppState, headers: &HeaderMap) -> Result<UserRow, Response> {

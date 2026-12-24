@@ -21,6 +21,8 @@ pub struct PresenceRow {
     pub user_id: i64,
     pub username: String,
     pub display_name: String,
+    /// Email akun saat ini; `None` untuk akun lama tanpa email.
+    pub email: Option<String>,
     pub started_at: i64,
     /// `None` = sesi masih berjalan.
     pub ended_at: Option<i64>,
@@ -54,6 +56,9 @@ pub struct DayRow {
     pub user_id: i64,
     pub username: String,
     pub display_name: String,
+    /// Email akun (dekat nama di panel/CSV/JSON/Excel); `None` bila akun
+    /// belum punya email.
+    pub email: Option<String>,
     /// Jam mulai pertama hari itu, "HH:MM:SS" Asia/Jakarta.
     pub first_start: String,
     /// Jam akhir terakhir hari itu; "24:00:00" bila lanjut ke hari berikut.
@@ -217,6 +222,7 @@ pub fn build_report(rows: &[PresenceRow], from_days: i64, to_days: i64, now: i64
                 user_id: row.user_id,
                 username: row.username.clone(),
                 display_name: row.display_name.clone(),
+                email: row.email.clone(),
                 first_start: String::new(),
                 last_end: String::new(),
                 total_seconds: 0,
@@ -225,6 +231,9 @@ pub fn build_report(rows: &[PresenceRow], from_days: i64, to_days: i64, now: i64
                 running: false,
                 sessions: Vec::new(),
             });
+            if row.email.is_some() {
+                entry.email = row.email.clone();
+            }
             entry.running |= slice.running;
             entry.sessions.push(slice);
         }
@@ -286,7 +295,7 @@ pub fn build_report(rows: &[PresenceRow], from_days: i64, to_days: i64, now: i64
     }
 }
 
-fn csv_cell(s: &str) -> String {
+pub(crate) fn csv_cell(s: &str) -> String {
     // Cegah formula injection saat dibuka di spreadsheet.
     let guarded = if s.starts_with(['=', '+', '-', '@', '\t', '\r']) {
         format!("'{s}")
@@ -304,7 +313,7 @@ fn csv_cell(s: &str) -> String {
 /// Diawali BOM UTF-8 supaya Excel membaca nama beraksen dengan benar.
 pub fn report_csv(report: &Report) -> String {
     let mut out = String::from(
-        "\u{feff}tanggal,username,nama,masuk_pertama,keluar_terakhir,total_detik,total_durasi,jumlah_sesi,sedang_berjalan,detail_sesi\n",
+        "\u{feff}tanggal,username,nama,email,masuk_pertama,keluar_terakhir,total_detik,total_durasi,jumlah_sesi,sedang_berjalan,detail_sesi\n",
     );
     for d in &report.days {
         let detail = d
@@ -329,6 +338,7 @@ pub fn report_csv(report: &Report) -> String {
             d.date.clone(),
             d.username.clone(),
             d.display_name.clone(),
+            d.email.clone().unwrap_or_default(),
             d.first_start.clone(),
             d.last_end.clone(),
             d.total_seconds.to_string(),
@@ -363,6 +373,7 @@ mod tests {
             user_id: user,
             username: format!("user{user}"),
             display_name: format!("User {user}"),
+            email: Some(format!("user{user}@contoh.test")),
             started_at: start,
             ended_at: end,
             end_reason: end.map(|_| "disconnect".to_string()),
@@ -477,7 +488,13 @@ mod tests {
         let csv = report_csv(&build_report(&rows, day, day, ts("2026-12-23", 20, 0, 0)));
         assert!(csv.starts_with('\u{feff}'));
         assert!(csv.contains("\"'=SUM(A1), \"\"Bos\"\"\""), "{csv}");
-        assert!(csv.contains("2026-12-23,user7,"));
+        assert!(
+            csv.contains("tanggal,username,nama,email,masuk_pertama"),
+            "{csv}"
+        );
+        assert!(csv.contains("user7@contoh.test"), "email di CSV: {csv}");
+        let report = build_report(&rows, day, day, ts("2026-12-23", 20, 0, 0));
+        assert_eq!(report.days[0].email.as_deref(), Some("user7@contoh.test"));
         assert!(csv.contains("08:00:00-09:00:00 (1j 0m 0d, terputus)"));
     }
 }

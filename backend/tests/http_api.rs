@@ -1192,6 +1192,10 @@ async fn admin_attendance_report_json_csv_xlsx_and_admin_only() {
     assert_eq!(days.len(), 2, "{b}");
     assert_eq!(days[0]["date"], "2026-12-22");
     assert_eq!(days[0]["username"], "anggota");
+    assert_eq!(
+        days[0]["email"], "anggota@contoh.test",
+        "email di JSON report"
+    );
     assert_eq!(days[0]["first_start"], "22:00:00");
     assert_eq!(days[0]["last_end"], "24:00:00");
     assert_eq!(days[0]["total_seconds"], 7200);
@@ -1214,12 +1218,12 @@ async fn admin_attendance_report_json_csv_xlsx_and_admin_only() {
             .contains("kehadiran-2026-12-22-sd-2026-12-23.csv")
     );
     assert!(
-        body.contains("tanggal,username,nama,masuk_pertama"),
+        body.contains("tanggal,username,nama,email,masuk_pertama"),
         "{body}"
     );
     assert!(
-        body.contains("2026-12-23,anggota,ANGGOTA,00:00:00,12:00:00,19800"),
-        "{body}"
+        body.contains("2026-12-23,anggota,ANGGOTA,anggota@contoh.test,00:00:00,12:00:00,19800"),
+        "email di CSV report: {body}"
     );
 
     // Excel unduhan: header, nama file, badan zip xlsx.
@@ -1270,6 +1274,123 @@ async fn admin_attendance_report_json_csv_xlsx_and_admin_only() {
         .expect("baris anggota hari ini");
     assert_eq!(row["running"], true);
     assert!(row["total_seconds"].as_i64().unwrap() >= 1800);
+}
+
+#[tokio::test]
+async fn admin_audit_export_csv_json_admin_only_and_recorded() {
+    use gather_rust::attendance::{format_date, jakarta_day};
+    let api = Api::new();
+    let (_, _, admin) = api.register("bos").await;
+    let admin = admin.unwrap();
+    let (_, member_body, member) = api.register("anggota").await;
+    let member = member.unwrap();
+    let member_id = member_body["user"]["id"].as_i64().unwrap();
+
+    // Peristiwa mic anggota hari ini (seperti dicatat hub saat transisi).
+    api.state
+        .db
+        .audit(Some(member_id), "mic_on", "area terbuka")
+        .unwrap();
+    api.state
+        .db
+        .audit(Some(member_id), "mic_off", "area terbuka")
+        .unwrap();
+    let today = format_date(jakarta_day(gather_rust::db::now_secs()));
+    let base = format!("/api/admin/audit/export?from={today}&to={today}");
+
+    // Belum masuk 401; bukan admin 403 untuk CSV maupun JSON (unduhan
+    // ditegakkan server, bukan hanya tombol disembunyikan).
+    let (s, _, _) = api.call("GET", &base, None, None).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    for format in ["csv", "json"] {
+        let (s, _, _, _) = api
+            .call_raw(&format!("{base}&format={format}"), Some(&member))
+            .await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "ekspor {format} khusus admin");
+    }
+
+    // Admin CSV: header, nama file, kolom waktu WIB/pengguna/peristiwa/detail.
+    let (s, ctype, cdisp, body) = api
+        .call_raw(&format!("{base}&format=csv"), Some(&admin))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{body}");
+    assert!(ctype.unwrap().starts_with("text/csv"));
+    assert!(
+        cdisp
+            .unwrap()
+            .contains(&format!("log-audit-{today}-sd-{today}.csv"))
+    );
+    assert!(
+        body.contains("waktu_wib,pengguna,username,peristiwa,kode_peristiwa,detail"),
+        "{body}"
+    );
+    assert!(
+        body.contains("WIB,ANGGOTA,anggota,Mic menyala,mic_on,area terbuka"),
+        "{body}"
+    );
+    assert!(
+        body.contains("WIB,ANGGOTA,anggota,Mic mati,mic_off,area terbuka"),
+        "{body}"
+    );
+
+    // Admin JSON: metadata rentang/batas/terpotong + item berlabel Indonesia.
+    let (s, b, _) = api
+        .call("GET", &format!("{base}&format=json"), Some(&admin), None)
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert_eq!(b["from"], today);
+    assert_eq!(b["to"], today);
+    assert_eq!(b["timezone"], "Asia/Jakarta");
+    assert_eq!(b["limit"], 10000);
+    assert_eq!(b["truncated"], false);
+    let items = b["items"].as_array().unwrap();
+    assert_eq!(b["rows"].as_u64().unwrap() as usize, items.len());
+    let mic_on = items
+        .iter()
+        .find(|i| i["kode_peristiwa"] == "mic_on")
+        .expect("mic_on di ekspor JSON");
+    assert_eq!(mic_on["peristiwa"], "Mic menyala");
+    assert_eq!(mic_on["pengguna"], "ANGGOTA");
+    assert_eq!(mic_on["username"], "anggota");
+    assert!(mic_on["waktu_wib"].as_str().unwrap().ends_with("WIB"));
+
+    // Ekspor tercatat di log audit (panel admin melihatnya)...
+    let (s, b, _) = api
+        .call("GET", "/api/admin/audit", Some(&admin), None)
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert!(
+        b["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["action"] == "audit_export"),
+        "ekspor tercatat: {b}"
+    );
+    // ...dan ekspor berikutnya memuat catatan ekspor sebelumnya.
+    let (s, b, _) = api
+        .call("GET", &format!("{base}&format=json"), Some(&admin), None)
+        .await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    assert!(
+        b["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|i| i["kode_peristiwa"] == "audit_export" && i["peristiwa"] == "Ekspor log audit"),
+        "{b}"
+    );
+
+    // Tanggal/format tidak valid ditolak jelas.
+    for bad in [
+        "/api/admin/audit/export?from=2026-02-30&to=2026-12-23",
+        "/api/admin/audit/export?from=2026-12-23&to=2026-12-22",
+        "/api/admin/audit/export?from=2020-01-01&to=2026-12-23",
+        "/api/admin/audit/export?format=xlsx",
+    ] {
+        let (s, _, _) = api.call("GET", bad, Some(&admin), None).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{bad}");
+    }
 }
 
 #[tokio::test]

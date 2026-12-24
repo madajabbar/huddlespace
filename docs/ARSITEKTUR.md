@@ -56,7 +56,8 @@ Aliran data utama:
 | Chat | WS ke server, diteruskan hanya ke peer satu space | Server menentukan penerima, klien tidak bisa memilih |
 | Mic/kamera/share | Sinyal offer/answer/ICE via WS, media langsung antar browser (mesh) atau relay TURN | Server tidak melihat isi media |
 | Record | Canvas + audio yang didengar perekam, MediaRecorder di browser | Server hanya mencatat audit mulai/berhenti dan menyiarkan badge REC |
-| Report kehadiran | Sesi WS dicatat ke `presence_sessions`, admin unduh CSV/JSON via REST | Hanya admin, ditegakkan server |
+| Report kehadiran | Sesi WS dicatat ke `presence_sessions`, admin unduh CSV/JSON/Excel via REST; email akun tampil di dekat nama di panel dan semua format | Hanya admin, ditegakkan server |
+| Log mic + ekspor audit | Transisi mic yang divalidasi server dicatat `mic_on`/`mic_off` ke `audit_log`; admin ekspor CSV/JSON per rentang tanggal via REST | Hanya admin termasuk unduhan; maks. 10.000 baris, pemotongan dinyatakan; ekspor tercatat `audit_export` |
 | OTP | REST memicu email Resend, kode hash tersimpan, verifikasi sebelum sesi dibuat | Tanpa `RESEND_API_KEY`, mode dev: OTP hanya di log server |
 
 Denah satu sumber: `shared/world.json` tertanam di binary backend dan
@@ -129,6 +130,7 @@ dan `media_space` (space saat share/record dimulai).
 | Share mulai | Id stream valid; tidak ada presenter lain di space yang sama (zona sama, atau peer terhubung di area terbuka) |
 | Share/record berhenti paksa | Pemain pindah space dari `media_space` |
 | Record mulai/berhenti | Tercatat audit; badge REC disiarkan ke semua |
+| Mic menyala/mati | Klien lapor keadaan lewat pesan `media`; server hanya mencatat transisi sungguhan (`mic_on`/`mic_off` + space), laporan keadaan sama diabaikan, maks. 20 transisi diterima per pengguna per 10 detik (berlebih diabaikan, kamera tetap diproses); keluar saat mic menyala mencatat `mic_off` detail `keluar` |
 | Sinyal RTC diteruskan | Hanya ke peer terhubung; pengecualian toa: salah satu pihak pemegang toa dan pesan ditandai `toa: true` |
 
 **Temuan:** komentar protokol menyebut record "hanya presenter", tetapi
@@ -200,7 +202,7 @@ report, G = sel grid navigasi klien.
 | Mesh media satu ruangan | O(P²) koneksi, O(P) kiriman per pengirim | Batas kapasitas sebenarnya, lihat bagian 5 |
 | A* klik-jalan klien | O(G log G), G = 240×176 ≈ 42 ribu sel | Di browser, heap biner, batas 80 ribu iterasi; `findNear` BFS O(G) |
 | Report kehadiran | Query indeks `started_at`, lalu O(R · hari disentuh) di memori | Sesi lintas hari dipecah per hari; total gabungan interval anti dobel |
-| Query DB umum | Indeks: sesi per pengguna, email unik, claim aktif unik, kode email per pengguna+purpose, kehadiran per pengguna+waktu dan per waktu | Audit log tanpa indeks waktu, dibaca `ORDER BY id DESC LIMIT` |
+| Query DB umum | Indeks: sesi per pengguna, email unik, claim aktif unik, kode email per pengguna+purpose, kehadiran per pengguna+waktu dan per waktu | Audit log tanpa indeks waktu: panel dibaca `ORDER BY id DESC LIMIT`; ekspor rentang memindai + mengurutkan baris rentang itu, dibatasi 10.001 baris terbaca (batas ekspor 10.000 + 1 penanda terpotong) |
 | Tick server 50 ms | O(N + sesi game + petinju) | Loncat, KO, toa, timer game; di bawah mutex yang sama |
 
 ### Angka realistis jalur gerak
@@ -298,7 +300,9 @@ Yang sudah benar:
   segmen, jadi teleport dan tembus dinding ditolak server.
 - Audit log untuk aksi sensitif: kunci ruangan, buka paksa admin, toa,
   pengumuman, record, mediashare, ganti nama ruang, grid meja, whitelist
-  domain, grant/revoke admin, ganti email.
+  domain, grant/revoke admin, ganti email, mic menyala/mati, dan ekspor
+  log audit itu sendiri. Ekspor audit khusus admin di server (non-admin
+  403 termasuk unduhan CSV/JSON).
 - Unggahan dibatasi ukuran per jenis (foto 2 MB, avatar badan 4 MB,
   gambar mediashare 5 MB, model 3D 50 MB) dan model 3D divalidasi magic
   bytes serta batas segitiga/tekstur.
@@ -312,9 +316,10 @@ Yang perlu disadari:
 - **Data kehadiran adalah data karyawan.** Report menunjukkan jam masuk,
   keluar, dan durasi per orang. Perlu kebijakan tertulis: siapa boleh
   melihat, berapa lama disimpan, dan karyawan tahu pencatatan ini ada.
-  Secara teknis hanya admin yang bisa mengunduh, tetapi tidak ada
-  retensi/penghapusan terjadwal dan tidak ada audit atas unduhan report
-  itu sendiri.
+  Secara teknis hanya admin yang bisa mengunduh dan email akun ikut
+  tampil di report, tetapi tidak ada retensi/penghapusan terjadwal dan
+  belum ada audit atas unduhan report kehadiran itu sendiri (ekspor log
+  audit sudah tercatat).
 - **Record tidak terkendali server.** Rekaman dibuat dan disimpan di
   laptop perekam; server hanya mencatat siapa merekam di space mana.
   Kebijakan persetujuan rekaman adalah urusan organisasi, bukan kode.
