@@ -57,6 +57,9 @@ async function freshAuthScreen() {
   document.body.append(root);
   cookie = '';
   await import(`../src/main.js?run=${++run}`);
+  // Boot menampilkan landing dulu: masuk ke form lewat tombolnya.
+  await waitFor(() => card() || btn('Masuk ke kantor'));
+  if (!card()) btn('Masuk ke kantor').click();
   await waitFor(() => card() && field('username'));
 }
 
@@ -70,6 +73,7 @@ console.log(`  akun uji: ${u1}, ${u2}`);
 console.log('\n1) Daftar → OTP → masuk');
 await freshAuthScreen();
 ok(!!btn('Lupa password?'), 'tab Masuk punya tautan "Lupa password?"');
+ok(!!btn('Masuk dengan Google') === !!cfg.google_sso, 'tombol Masuk dengan Google tampil hanya bila SSO dikonfigurasi server');
 btn('Daftar').click();
 ok(!!field('email'), 'form Daftar meminta email');
 ok(!!root.querySelector('div.dev-note'), 'UI memberi tahu mode dev (OTP di log server)');
@@ -119,7 +123,11 @@ ok(field('username').value === u1, 'username terisi otomatis');
 fill({ password: 'password-uji-123' });
 submit();
 ok(await waitFor(() => errText().includes('salah')), 'password lama tidak berlaku lagi', errText());
+lastDevCode = null;
 fill({ password: 'password-baru-456' });
+submit();
+ok(await waitFor(() => field('code')), 'password benar -> langkah OTP masuk');
+fill({ code: lastDevCode });
 submit();
 ok(await waitFor(() => entered().length === 3), 'password baru → masuk kantor');
 

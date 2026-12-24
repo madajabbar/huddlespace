@@ -1939,3 +1939,77 @@ digulir, tiga keterangan "Selalu tampil", dan tombol × menutup panel.
 Belum terverifikasi visual di browser sungguhan — bukti pertama Mada
 setelah deploy: buka Atur toolbar, daftar harus tergulir di dalam panel
 dan toolbar di bawahnya tetap terlihat utuh.
+
+## Login SSO Google (24 Des 2026)
+
+Permintaan Ci Ame lewat Mada: masuk dengan akun Google Workspace kantor,
+whitelist domain email admin tetap berlaku.
+
+### Yang berubah
+
+- Tombol **Masuk dengan Google** di landing + layar masuk/daftar, hanya
+  tampil bila `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, dan
+  `GOOGLE_REDIRECT_URI` lengkap di `.env` server (`/api/config` hanya
+  mengirim boolean `google_sso`, secret tidak pernah ke browser/log/repo).
+  Env kosong/tidak lengkap = SSO mati bersih: tombol tidak tampil, rute
+  start/callback mengalihkan balik ke login dengan pesan Bahasa Indonesia.
+- Rute baru: `GET /api/auth/google/start` (OAuth 2.0 authorization code +
+  PKCE S256, state anti-CSRF di cookie httpOnly + simpanan server sekali
+  pakai 10 menit, nonce), `GET /api/auth/google/callback` (tukar code,
+  verifikasi id_token: tanda tangan RS256 terhadap JWKS Google, issuer,
+  audience = client id, expiry, nonce, `email_verified=true`; parameter
+  `hd` hanya petunjuk pemilih akun bila whitelist tepat satu domain, bukan
+  penjaga), `GET /api/auth/google/pending` dan
+  `POST /api/auth/google/register` (kode undangan untuk akun Google baru).
+- Whitelist domain admin ditegakkan server dari email terverifikasi Google;
+  di luar daftar ditolak dengan pesan menyebut domain yang diizinkan dan
+  tercatat `login_google_ditolak_domain`. Daftar kosong = semua domain boleh,
+  sama seperti jalur lama.
+- Akun lama dengan email sama (tanpa beda huruf besar/kecil, termasuk akun
+  pending yang belum OTP) tersambung ke akun yang sama, tidak dobel; `sub`
+  Google disimpan di kolom baru `users.google_sub` (migrasi 7, aditif, indeks
+  unik parsial). Audit: `login_google`, `login_google_ditolak`,
+  `login_google_ditolak_domain`, `akun_google_tersambung`, `daftar_google`.
+- Akun Google baru wajib kode undangan kantor dulu (form Bahasa Indonesia,
+  tiket server-side 10 menit, hangus setelah 5x kode salah, akun tidak
+  dibuat sebelum kode benar). Username dari bagian lokal email yang
+  disanitasi, tabrakan diberi suffix angka (`budi`, `budi2`, ...), nama
+  tampilan dari Google, password acak tak diketahui (bisa dibuat lewat
+  "Lupa password?" + OTP). Pengguna pertama tetap admin; akun Google baru
+  tidak otomatis admin. Login Google sah menggantikan password + OTP untuk
+  sesi itu; sesi/cookie httpOnly dan report kehadiran sama seperti jalur OTP.
+- `.env.example` + README memuat langkah Google Cloud Console: consent
+  screen **Internal** (Workspace), OAuth client **Web application**,
+  Authorized redirect URI persis
+  `https://huddlespace.drife.delivery/api/auth/google/callback`.
+- `frontend/scripts/auth-check.mjs` diperbaiki: sebelumnya gagal di master
+  sejak landing page ada (form tidak ditemukan) dan belum mengikuti login
+  OTP; sekarang lewat tombol landing, memeriksa tombol Google tampil hanya
+  bila SSO dikonfigurasi, dan menyelesaikan langkah OTP.
+
+### Verifikasi
+
+- `cargo test`: 186 lolos (160 unit + 8 integrasi SSO baru dengan mock
+  penyedia Google + 18 API HTTP lama). Tes SSO mencakup state salah/tanpa
+  cookie ditolak, domain di luar whitelist ditolak + audit, email belum
+  terverifikasi ditolak, audience/issuer/nonce/expiry salah ditolak,
+  tanda tangan id_token RS256 sah vs diubah, akun lama tersambung tidak
+  dobel, kode undangan wajib + salah ditolak tanpa membuat akun, tabrakan
+  username, SSO mati bila env kosong, login Google sah membuat sesi.
+- `cargo clippy --all-targets -- -D warnings` dan `cargo fmt --check` bersih.
+- `npm run build` lolos. Smoke server data sementara port 8793: config
+  `google_sso` benar di kedua mode, start 302 ke Google dengan PKCE/state/
+  nonce + cookie httpOnly tanpa membocorkan secret, callback state palsu
+  ditolak ke pesan galat, `auth-check.mjs` lolos penuh di mode SSO nyala
+  (client dummy) maupun mati. Constraint kamera tidak disentuh.
+
+### Belum terverifikasi
+
+- **Login Google sungguhan belum bisa diuji** sebelum Mada membuat OAuth
+  client di Google Cloud Console dan mengisi tiga baris `GOOGLE_*` di `.env`
+  server kantor lalu redeploy. Yang belum terbukti: layar persetujuan
+  Internal Workspace, tukar code + JWKS Google asli dari server kantor, dan
+  akun Workspace kantor sungguhan (termasuk penolakan email luar whitelist).
+- Deploy: isi `.env` server, lalu `docker compose up -d --build` (tanpa
+  `-v`; volume data tetap). Migrasi 7 aditif berjalan otomatis saat start
+  dengan backup database sebelum migrasi seperti migrasi sebelumnya.

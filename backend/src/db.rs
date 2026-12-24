@@ -111,10 +111,20 @@ const MIGRATIONS: &[(i64, &str)] = &[
         ON presence_sessions(started_at);
     "#,
     ),
+    // SSO Google: `sub` Google yang tersambung ke akun ini (unik bila terisi).
+    // Aditif: akun lama kosong, login password+OTP tidak berubah.
+    (
+        7,
+        r#"
+    ALTER TABLE users ADD COLUMN google_sub TEXT;
+    CREATE UNIQUE INDEX IF NOT EXISTS users_google_sub
+        ON users(google_sub) WHERE google_sub IS NOT NULL;
+    "#,
+    ),
 ];
 
 /// Kolom `users` yang dibaca `map_user` (urutan penting).
-const USER_COLS: &str = "id, username, display_name, password_hash, is_admin, avatar_json, photo, email, pending, body_avatar, model_avatar";
+const USER_COLS: &str = "id, username, display_name, password_hash, is_admin, avatar_json, photo, email, pending, body_avatar, model_avatar, google_sub";
 
 pub fn now_secs() -> i64 {
     SystemTime::now()
@@ -145,6 +155,8 @@ pub struct UserRow {
     pub email: Option<String>,
     /// Akun baru yang belum memasukkan OTP: belum bisa masuk.
     pub pending: bool,
+    /// `sub` Google yang tersambung (SSO), bila ada.
+    pub google_sub: Option<String>,
 }
 
 /// Pengguna untuk daftar admin (tanpa hash/email).
@@ -312,6 +324,7 @@ impl Db {
             model_avatar: None,
             email: None,
             pending,
+            google_sub: None,
         })
     }
 
@@ -328,6 +341,7 @@ impl Db {
             pending: r.get::<_, i64>(8)? != 0,
             body_avatar: r.get(9)?,
             model_avatar: r.get(10)?,
+            google_sub: r.get(11)?,
         })
     }
 
@@ -446,7 +460,7 @@ impl Db {
     pub fn session_user(&self, token_hash: &str) -> rusqlite::Result<Option<UserRow>> {
         self.with(|c| {
             c.query_row(
-                "SELECT u.id, u.username, u.display_name, u.password_hash, u.is_admin, u.avatar_json, u.photo, u.email, u.pending, u.body_avatar, u.model_avatar
+                "SELECT u.id, u.username, u.display_name, u.password_hash, u.is_admin, u.avatar_json, u.photo, u.email, u.pending, u.body_avatar, u.model_avatar, u.google_sub
                  FROM sessions s JOIN users u ON u.id = s.user_id
                  WHERE s.token_hash = ?1 AND s.revoked_at IS NULL AND s.expires_at > ?2 AND u.pending = 0",
                 params![token_hash, now_secs()],
@@ -499,6 +513,122 @@ impl Db {
                 Self::map_user,
             )
             .optional()
+        })
+    }
+
+    /// Akun dengan `sub` Google ini (aktif maupun pending).
+    pub fn user_by_google_sub(&self, sub: &str) -> rusqlite::Result<Option<UserRow>> {
+        self.with(|c| {
+            c.query_row(
+                &format!("SELECT {USER_COLS} FROM users WHERE google_sub = ?1"),
+                [sub],
+                Self::map_user,
+            )
+            .optional()
+        })
+    }
+
+    /// Akun dengan email ini termasuk yang masih pending (untuk menyambung
+    /// akun lama ke login Google; email Google sudah terverifikasi).
+    pub fn user_by_email_including_pending(
+        &self,
+        email: &str,
+    ) -> rusqlite::Result<Option<UserRow>> {
+        self.with(|c| {
+            c.query_row(
+                &format!("SELECT {USER_COLS} FROM users WHERE email = ?1 COLLATE NOCASE"),
+                [email],
+                Self::map_user,
+            )
+            .optional()
+        })
+    }
+
+    /// Sambungkan `sub` Google ke akun. `Ok(true)` bila baru tersambung /
+    /// berubah, `Ok(false)` bila sudah sama. Gagal bila sub milik akun lain.
+    pub fn link_google_sub(&self, user_id: i64, sub: &str) -> Result<bool, EmailError> {
+        let dbe = |e: rusqlite::Error| EmailError::Db(e.to_string());
+        let current = self.user_by_id(user_id).map_err(dbe)?;
+        match current {
+            Some(u) if u.google_sub.as_deref() == Some(sub) => return Ok(false),
+            Some(_) => {}
+            None => return Err(EmailError::Db("pengguna hilang".into())),
+        }
+        self.with(|c| {
+            c.execute(
+                "UPDATE users SET google_sub = ?1 WHERE id = ?2",
+                params![sub, user_id],
+            )
+        })
+        .map_err(|e| {
+            if matches!(e, rusqlite::Error::SqliteFailure(ref f, _) if f.code == rusqlite::ErrorCode::ConstraintViolation) {
+                EmailError::Taken
+            } else {
+                dbe(e)
+            }
+        })?;
+        Ok(true)
+    }
+
+    /// Buat akun aktif dari pendaftaran Google (email sudah terverifikasi
+    /// Google, kode undangan sudah diperiksa pemanggil). Admin bila belum ada
+    /// akun aktif lain, sama seperti aktivasi OTP. Password hash dari token
+    /// acak yang tidak diketahui siapa pun (bisa diganti lewat lupa password).
+    pub fn create_google_user(
+        &self,
+        username: &str,
+        display_name: &str,
+        password_hash: &str,
+        avatar_json: &str,
+        email: &str,
+        google_sub: &str,
+    ) -> Result<UserRow, CreateUserError> {
+        let mut conn = self.conn.lock().unwrap_or_else(|p| p.into_inner());
+        let tx = conn.transaction().map_err(CreateUserError::Db)?;
+        let taken: bool = tx
+            .query_row(
+                "SELECT 1 FROM users WHERE username = ?1",
+                [username],
+                |_| Ok(true),
+            )
+            .optional()
+            .map_err(CreateUserError::Db)?
+            .unwrap_or(false);
+        if taken {
+            return Err(CreateUserError::UsernameTaken);
+        }
+        let count: i64 = tx
+            .query_row("SELECT COUNT(*) FROM users WHERE pending = 0", [], |r| {
+                r.get(0)
+            })
+            .map_err(CreateUserError::Db)?;
+        let is_admin = count == 0;
+        let now = now_secs();
+        tx.execute(
+            "INSERT INTO users (username, display_name, password_hash, is_admin, avatar_json, created_at, pending, email, email_verified_at, google_sub) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7, ?8, ?9)",
+            params![username, display_name, password_hash, is_admin as i64, avatar_json, now, email, now, google_sub],
+        )
+        .map_err(CreateUserError::Db)?;
+        let id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO audit_log (ts, user_id, action, detail) VALUES (?1, ?2, 'daftar_google', ?3)",
+            params![now, id, if is_admin { "admin pertama" } else { "" }],
+        )
+        .map_err(CreateUserError::Db)?;
+        tx.commit().map_err(CreateUserError::Db)?;
+        Ok(UserRow {
+            id,
+            username: username.to_string(),
+            display_name: display_name.to_string(),
+            password_hash: password_hash.to_string(),
+            is_admin,
+            avatar_json: Some(avatar_json.to_string()),
+            photo: None,
+            body_avatar: None,
+            model_avatar: None,
+            email: Some(email.to_string()),
+            pending: false,
+            google_sub: Some(google_sub.to_string()),
         })
     }
 

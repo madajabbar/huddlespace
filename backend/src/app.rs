@@ -36,6 +36,7 @@ use crate::{
     brand,
     config::Config,
     db::{CreateUserError, Db, EmailError, SetAdminError, UserRow},
+    google::{GoogleProvider, PendingFlows, RealGoogleProvider, RegistrationTickets},
     hub::{GridError, Hub, JoinInfo, Outbox},
     mail::{self, Mailer},
     model,
@@ -218,6 +219,10 @@ pub struct AppState {
     pub limiter: Arc<LoginLimiter>,
     pub mailer: Arc<Mailer>,
     pub rate: Arc<RateLimiter>,
+    /// Penukar code Google (mock di tes lewat `set_google_provider`).
+    pub google_provider: Arc<dyn GoogleProvider>,
+    pub google_pending: Arc<PendingFlows>,
+    pub google_tickets: Arc<RegistrationTickets>,
 }
 
 impl AppState {
@@ -247,7 +252,15 @@ impl AppState {
                 config.resend_from.clone(),
             )),
             rate: Arc::new(RateLimiter::default()),
+            google_provider: Arc::new(RealGoogleProvider::default()),
+            google_pending: Arc::new(PendingFlows::default()),
+            google_tickets: Arc::new(RegistrationTickets::default()),
         })
+    }
+
+    /// Ganti penyedia Google (tes memakai mock, tanpa memanggil Google).
+    pub fn set_google_provider(&mut self, provider: Arc<dyn GoogleProvider>) {
+        self.google_provider = provider;
     }
 
     /// Jalankan detak hub (±50 ms): pendaratan loncat, pulih KO, toa
@@ -301,6 +314,10 @@ pub fn router(state: AppState) -> Router {
         .route("/api/login/verify", post(login_verify))
         .route("/api/login/email", post(login_email))
         .route("/api/login/email/verify", post(login_email_verify))
+        .route("/api/auth/google/start", get(google_start))
+        .route("/api/auth/google/callback", get(google_callback))
+        .route("/api/auth/google/pending", get(google_pending))
+        .route("/api/auth/google/register", post(google_register))
         .route("/api/password/forgot", post(password_forgot))
         .route("/api/password/reset", post(password_reset))
         .route("/api/me/email", post(me_email))
@@ -476,7 +493,8 @@ fn user_json(u: &UserRow) -> serde_json::Value {
     })
 }
 
-fn with_session(state: &AppState, user: &UserRow) -> Response {
+/// Buat sesi + cookie-nya. Err = respons galat siap kirim.
+fn make_session_cookie(state: &AppState, user: &UserRow) -> Result<String, Response> {
     let token = auth::new_session_token();
     if let Err(e) =
         state
@@ -484,14 +502,25 @@ fn with_session(state: &AppState, user: &UserRow) -> Response {
             .create_session(&auth::token_hash(&token), user.id, auth::SESSION_TTL_SECS)
     {
         tracing::error!("gagal membuat sesi: {e}");
-        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "gagal membuat sesi");
+        return Err(api_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "gagal membuat sesi",
+        ));
     }
-    let mut res = Json(json!({ "user": user_json(user) })).into_response();
-    if let Ok(v) = HeaderValue::from_str(&auth::session_cookie(&token, state.config.cookie_secure))
-    {
-        res.headers_mut().insert(header::SET_COOKIE, v);
+    Ok(auth::session_cookie(&token, state.config.cookie_secure))
+}
+
+fn with_session(state: &AppState, user: &UserRow) -> Response {
+    match make_session_cookie(state, user) {
+        Ok(cookie) => {
+            let mut res = Json(json!({ "user": user_json(user) })).into_response();
+            if let Ok(v) = HeaderValue::from_str(&cookie) {
+                res.headers_mut().insert(header::SET_COOKIE, v);
+            }
+            res
+        }
+        Err(res) => res,
     }
-    res
 }
 
 // ---------- handlers ----------
@@ -502,6 +531,8 @@ async fn public_config(State(state): State<AppState>) -> Json<serde_json::Value>
         "email_dev_mode": state.mailer.dev_mode(),
         "space_name": state.presence().hub.space_name(),
         "allowed_email_domains": state.db.allowed_email_domains().unwrap_or_default(),
+        // Hanya boolean: client id/secret tidak pernah dikirim ke browser.
+        "google_sso": state.config.google().is_some(),
     }))
 }
 
@@ -1548,6 +1579,418 @@ async fn login_email_verify(
             api_error(StatusCode::INTERNAL_SERVER_ERROR, "gagal menyimpan email")
         }
     }
+}
+
+// ---------- login SSO Google ----------
+//
+// Tombol hanya tampil bila GOOGLE_CLIENT_ID/SECRET/REDIRECT_URI lengkap
+// (lihat /api/config). Login Google sah menggantikan password+OTP untuk sesi
+// itu; jalur password+OTP lama tetap tersedia. Whitelist domain admin tetap
+// ditegakkan dari email terverifikasi Google.
+
+fn redirect_response(location: &str, cookies: &[String]) -> Response {
+    let mut res = (StatusCode::FOUND, [(header::LOCATION, location)]).into_response();
+    for c in cookies {
+        if let Ok(v) = HeaderValue::from_str(c) {
+            res.headers_mut().append(header::SET_COOKIE, v);
+        }
+    }
+    res
+}
+
+/// Balik ke halaman login dengan pesan galat + cookie OAuth dibersihkan.
+fn google_error(state: &AppState, msg: &str) -> Response {
+    redirect_response(
+        &crate::google::error_redirect(msg),
+        &[crate::google::clear_oauth_cookie(
+            state.config.cookie_secure,
+        )],
+    )
+}
+
+async fn google_start(State(state): State<AppState>, ClientIp(ip): ClientIp) -> Response {
+    let Some(cfg) = state.config.google() else {
+        return google_error(
+            &state,
+            "Masuk dengan Google belum dikonfigurasi di server. Silakan masuk dengan username dan password.",
+        );
+    };
+    if !rate_ok(
+        &state,
+        format!("google-ip:{ip}"),
+        CHECKS_PER_IP_10MIN,
+        TEN_MIN,
+    ) {
+        return google_error(
+            &state,
+            "Terlalu banyak percobaan masuk, coba lagi 10 menit lagi.",
+        );
+    }
+    let flow = state.google_pending.start();
+    // hd hanya petunjuk pemilih akun bila whitelist tepat satu domain.
+    let domains = state.db.allowed_email_domains().unwrap_or_default();
+    let hd = if domains.len() == 1 {
+        Some(domains[0].as_str())
+    } else {
+        None
+    };
+    let url = crate::google::auth_url(&cfg, &flow, hd);
+    redirect_response(
+        &url,
+        &[crate::google::oauth_cookie(
+            &flow.state,
+            state.config.cookie_secure,
+        )],
+    )
+}
+
+#[derive(Deserialize)]
+struct GoogleCallbackQuery {
+    code: Option<String>,
+    state: Option<String>,
+    error: Option<String>,
+}
+
+async fn google_callback(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    headers: HeaderMap,
+    Query(q): Query<GoogleCallbackQuery>,
+) -> Response {
+    let Some(cfg) = state.config.google() else {
+        return google_error(
+            &state,
+            "Masuk dengan Google belum dikonfigurasi di server. Silakan masuk dengan username dan password.",
+        );
+    };
+    if q.error.is_some() {
+        return google_error(&state, "Masuk dengan Google dibatalkan. Silakan coba lagi.");
+    }
+    if !rate_ok(
+        &state,
+        format!("google-ip:{ip}"),
+        CHECKS_PER_IP_10MIN,
+        TEN_MIN,
+    ) {
+        return google_error(
+            &state,
+            "Terlalu banyak percobaan masuk, coba lagi 10 menit lagi.",
+        );
+    }
+    // State wajib cocok dengan cookie httpOnly dari langkah start (anti-CSRF)
+    // dan hanya bisa dipakai sekali.
+    let cookie_state = headers
+        .get(header::COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|h| crate::google::read_cookie(h, crate::google::OAUTH_COOKIE));
+    let (Some(code), Some(given_state), Some(cookie_state)) = (q.code, q.state, cookie_state)
+    else {
+        let _ = state.db.audit(None, "login_google_ditolak", "state_hilang");
+        return google_error(
+            &state,
+            "Sesi masuk Google tidak sah. Silakan coba lagi dari tombol \"Masuk dengan Google\".",
+        );
+    };
+    if !auth::hash_eq(
+        &auth::token_hash(&given_state),
+        &auth::token_hash(&cookie_state),
+    ) {
+        let _ = state
+            .db
+            .audit(None, "login_google_ditolak", "state_tidak_cocok");
+        return google_error(
+            &state,
+            "Sesi masuk Google tidak sah. Silakan coba lagi dari tombol \"Masuk dengan Google\".",
+        );
+    }
+    let Some((nonce, verifier)) = state.google_pending.take(&given_state) else {
+        let _ = state
+            .db
+            .audit(None, "login_google_ditolak", "state_kedaluwarsa");
+        return google_error(
+            &state,
+            "Sesi masuk Google sudah kedaluwarsa. Silakan coba lagi.",
+        );
+    };
+    let identity = match state
+        .google_provider
+        .exchange_and_verify(&cfg, &code, &verifier, &nonce)
+        .await
+    {
+        Ok(id) => id,
+        Err(e) => {
+            tracing::warn!("login Google ditolak: {}", e.audit_detail());
+            let _ = state
+                .db
+                .audit(None, "login_google_ditolak", e.audit_detail());
+            let msg = match e {
+                crate::google::GoogleError::EmailNotVerified => {
+                    "Email akun Google ini belum terverifikasi, jadi belum bisa dipakai masuk. Verifikasi dulu emailnya di Google, atau masuk dengan username dan password."
+                }
+                _ => {
+                    "Masuk dengan Google gagal diverifikasi. Silakan coba lagi, atau masuk dengan username dan password."
+                }
+            };
+            return google_error(&state, msg);
+        }
+    };
+    // Whitelist domain admin tetap berlaku untuk akun Google.
+    if let Err(e) = check_email_domain(&state, &identity.email) {
+        let _ = state.db.audit(
+            None,
+            "login_google_ditolak_domain",
+            &mail::mask_email(&identity.email),
+        );
+        return google_error(&state, &e);
+    }
+    // Akun lama: cari dari sub Google dulu, lalu email sama (tanpa beda huruf
+    // besar/kecil, termasuk akun pending yang belum verifikasi OTP).
+    let existing = match state.db.user_by_google_sub(&identity.sub) {
+        Ok(Some(u)) => Some(u),
+        Ok(None) => state
+            .db
+            .user_by_email_including_pending(&identity.email)
+            .ok()
+            .flatten(),
+        Err(e) => {
+            tracing::error!("cari akun Google gagal: {e}");
+            None
+        }
+    };
+    let Some(user) = existing else {
+        // Akun Google baru: wajib kode undangan kantor dulu, akun belum dibuat.
+        let ticket = state.google_tickets.create(identity);
+        return redirect_response(
+            "/?google_daftar=1",
+            &[
+                crate::google::clear_oauth_cookie(state.config.cookie_secure),
+                crate::google::ticket_cookie(&ticket, state.config.cookie_secure),
+            ],
+        );
+    };
+    // Akun pending dengan email sama: Google membuktikan email itu, aktifkan.
+    let user = if user.pending {
+        match state.db.activate_user(user.id, &identity.email) {
+            Ok(u) => u,
+            Err(EmailError::Taken) => {
+                return google_error(
+                    &state,
+                    "Email ini sudah dipakai akun lain. Masuk dengan username dan password akun itu.",
+                );
+            }
+            Err(EmailError::Db(e)) => {
+                tracing::error!("aktivasi akun lewat Google gagal: {e}");
+                return google_error(&state, "Masuk dengan Google gagal. Silakan coba lagi.");
+            }
+        }
+    } else {
+        user
+    };
+    match state.db.link_google_sub(user.id, &identity.sub) {
+        Ok(true) => {
+            let _ = state.db.audit(
+                Some(user.id),
+                "akun_google_tersambung",
+                &mail::mask_email(&identity.email),
+            );
+        }
+        Ok(false) => {}
+        Err(EmailError::Taken) => {
+            let _ = state
+                .db
+                .audit(Some(user.id), "login_google_ditolak", "sub_milik_akun_lain");
+            return google_error(
+                &state,
+                "Akun Google ini sudah tersambung ke akun HuddleSpace lain.",
+            );
+        }
+        Err(EmailError::Db(e)) => {
+            tracing::error!("sambung akun Google gagal: {e}");
+            return google_error(&state, "Masuk dengan Google gagal. Silakan coba lagi.");
+        }
+    }
+    let _ = state.db.audit(
+        Some(user.id),
+        "login_google",
+        &mail::mask_email(&identity.email),
+    );
+    tracing::info!("akun {} masuk (Google SSO)", user.username);
+    // Sesi sama seperti jalur OTP: report kehadiran mencatat saat WebSocket
+    // terhubung, tidak ada jalur khusus.
+    match make_session_cookie(&state, &user) {
+        Ok(cookie) => redirect_response(
+            "/",
+            &[
+                cookie,
+                crate::google::clear_oauth_cookie(state.config.cookie_secure),
+            ],
+        ),
+        Err(res) => res,
+    }
+}
+
+/// Info tiket pendaftaran Google untuk form kode undangan (email/nama sendiri).
+async fn google_pending(State(state): State<AppState>, headers: HeaderMap) -> Response {
+    if state.config.google().is_none() {
+        return api_error(StatusCode::NOT_FOUND, "SSO Google tidak aktif");
+    }
+    let ticket = headers
+        .get(header::COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|h| crate::google::read_cookie(h, crate::google::TICKET_COOKIE));
+    match ticket.and_then(|t| state.google_tickets.peek(&t)) {
+        Some(id) => Json(json!({
+            "email": id.email,
+            "name": crate::google::display_name(id.name.as_deref(), &id.email),
+        }))
+        .into_response(),
+        None => api_error(
+            StatusCode::NOT_FOUND,
+            "tidak ada pendaftaran Google yang menunggu. Masuk lagi lewat tombol \"Masuk dengan Google\"",
+        ),
+    }
+}
+
+#[derive(Deserialize)]
+struct GoogleRegisterReq {
+    invite_code: String,
+}
+
+/// Selesaikan pendaftaran akun Google baru dengan kode undangan kantor.
+/// Kode salah = ditolak, akun tidak dibuat (tiket hangus setelah 5x salah).
+async fn google_register(
+    State(state): State<AppState>,
+    ClientIp(ip): ClientIp,
+    headers: HeaderMap,
+    Json(req): Json<GoogleRegisterReq>,
+) -> Response {
+    if state.config.google().is_none() {
+        return api_error(StatusCode::NOT_FOUND, "SSO Google tidak aktif");
+    }
+    if !rate_ok(
+        &state,
+        format!("google-daftar-ip:{ip}"),
+        CHECKS_PER_IP_10MIN,
+        TEN_MIN,
+    ) {
+        return too_many("terlalu banyak percobaan, coba lagi 10 menit lagi");
+    }
+    let Some(ticket) = headers
+        .get(header::COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .and_then(|h| crate::google::read_cookie(h, crate::google::TICKET_COOKIE))
+    else {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "sesi pendaftaran Google tidak ditemukan. Masuk lagi lewat tombol \"Masuk dengan Google\"",
+        );
+    };
+    let Some(identity) = state.google_tickets.peek(&ticket) else {
+        return api_error(
+            StatusCode::BAD_REQUEST,
+            "sesi pendaftaran Google sudah kedaluwarsa. Masuk lagi lewat tombol \"Masuk dengan Google\"",
+        );
+    };
+    // Whitelist diperiksa ulang (admin bisa mengubahnya di tengah jalan).
+    if let Err(e) = check_email_domain(&state, &identity.email) {
+        let _ = state.db.audit(
+            None,
+            "login_google_ditolak_domain",
+            &mail::mask_email(&identity.email),
+        );
+        return api_error(StatusCode::FORBIDDEN, &e);
+    }
+    let Some(expected) = state.config.invite_code.clone() else {
+        return api_error(
+            StatusCode::FORBIDDEN,
+            "registrasi ditutup (kode undangan belum diatur di server)",
+        );
+    };
+    if !auth::invite_matches(&req.invite_code, &expected) {
+        state.google_tickets.wrong_attempt(&ticket);
+        let _ = state
+            .db
+            .audit(None, "login_google_ditolak", "kode_undangan_salah");
+        return api_error(StatusCode::FORBIDDEN, "kode undangan salah");
+    }
+    // Email/sub bisa saja baru dipakai akun lain selama tiket menunggu.
+    if state
+        .db
+        .user_by_email_including_pending(&identity.email)
+        .ok()
+        .flatten()
+        .is_some()
+        || state
+            .db
+            .user_by_google_sub(&identity.sub)
+            .ok()
+            .flatten()
+            .is_some()
+    {
+        state.google_tickets.consume(&ticket);
+        return api_error(
+            StatusCode::CONFLICT,
+            "email ini sudah punya akun. Masuk lagi lewat tombol \"Masuk dengan Google\"",
+        );
+    }
+    let display = crate::google::display_name(identity.name.as_deref(), &identity.email);
+    // Password acak yang tidak diketahui siapa pun: akun Google tidak punya
+    // password yang bisa ditebak; pemilik bisa membuat password lewat
+    // "Lupa password?" (OTP email) bila ingin jalur password+OTP juga.
+    let random_pw = auth::new_session_token();
+    let hash = match tokio::task::spawn_blocking(move || auth::hash_password(&random_pw)).await {
+        Ok(Ok(h)) => h,
+        _ => return api_error(StatusCode::INTERNAL_SERVER_ERROR, "pendaftaran gagal"),
+    };
+    let avatar = serde_json::to_string(&Avatar::default()).unwrap_or_default();
+    let mut created = None;
+    for n in 0..100u32 {
+        let username = crate::google::username_candidate(&identity.email, n);
+        if state
+            .db
+            .user_by_username(&username)
+            .ok()
+            .flatten()
+            .is_some()
+        {
+            continue;
+        }
+        match state.db.create_google_user(
+            &username,
+            &display,
+            &hash,
+            &avatar,
+            &identity.email,
+            &identity.sub,
+        ) {
+            Ok(u) => {
+                created = Some(u);
+                break;
+            }
+            Err(CreateUserError::UsernameTaken) => continue,
+            Err(CreateUserError::Db(e)) => {
+                tracing::error!("daftar Google gagal: {e}");
+                break;
+            }
+        }
+    }
+    let Some(user) = created else {
+        return api_error(StatusCode::INTERNAL_SERVER_ERROR, "pendaftaran gagal");
+    };
+    state.google_tickets.consume(&ticket);
+    let _ = state.db.audit(
+        Some(user.id),
+        "login_google",
+        &mail::mask_email(&identity.email),
+    );
+    tracing::info!("akun {} daftar + masuk (Google SSO)", user.username);
+    let mut res = with_session(&state, &user);
+    if let Ok(v) = HeaderValue::from_str(&crate::google::clear_ticket_cookie(
+        state.config.cookie_secure,
+    )) {
+        res.headers_mut().append(header::SET_COOKIE, v);
+    }
+    res
 }
 
 async fn logout(State(state): State<AppState>, headers: HeaderMap) -> Response {

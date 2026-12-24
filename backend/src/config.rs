@@ -31,6 +31,11 @@ pub struct Config {
     pub otp_ip_limit: usize,
     /// Percayai header X-Forwarded-For (hanya bila di belakang reverse proxy).
     pub trust_proxy: bool,
+    /// SSO Google: ketiganya harus terisi supaya tombol "Masuk dengan Google"
+    /// tampil. Secret tidak pernah dicatat ke log/repo.
+    pub google_client_id: Option<String>,
+    pub google_client_secret: Option<String>,
+    pub google_redirect_uri: Option<String>,
 }
 
 fn list(name: &str) -> Vec<String> {
@@ -93,6 +98,9 @@ impl Config {
             resend_api_key,
             resend_from: var("RESEND_FROM"),
             trust_proxy: flag("GR_TRUST_PROXY"),
+            google_client_id: var("GOOGLE_CLIENT_ID"),
+            google_client_secret: var("GOOGLE_CLIENT_SECRET"),
+            google_redirect_uri: var("GOOGLE_REDIRECT_URI"),
             otp_ip_limit: var("GR_OTP_IP_LIMIT")
                 .and_then(|v| v.parse().ok())
                 .filter(|n: &usize| *n > 0)
@@ -122,6 +130,18 @@ impl Config {
             dev_expose_otp: false,
             trust_proxy: false,
             otp_ip_limit: 20,
+            google_client_id: None,
+            google_client_secret: None,
+            google_redirect_uri: None,
         }
+    }
+
+    /// Konfigurasi SSO Google bila lengkap; `None` = SSO mati bersih.
+    pub fn google(&self) -> Option<crate::google::GoogleConfig> {
+        crate::google::GoogleConfig::from_parts(
+            self.google_client_id.clone(),
+            self.google_client_secret.clone(),
+            self.google_redirect_uri.clone(),
+        )
     }
 }

@@ -64,6 +64,7 @@ Saat mengembangkan frontend: jalankan backend seperti di atas, lalu `cd frontend
 | `RESEND_FROM` | `HuddleSpace <onboarding@resend.dev>` | Alamat pengirim, harus dari domain yang sudah diverifikasi di Resend |
 | `GR_OTP_IP_LIMIT` | `20` | Maks permintaan kode OTP per IP per jam |
 | `GR_TRUST_PROXY` | `0` | `1` hanya bila di belakang reverse proxy milikmu sendiri (percayai `X-Forwarded-For`) |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_REDIRECT_URI` | *(kosong)* | SSO Google. Ketiganya harus terisi; kosong salah satu = tombol "Masuk dengan Google" tidak tampil. Lihat "SSO Google" di bawah |
 
 **Mengganti kode undangan:** ubah `GR_INVITE_CODE` di `.env`, lalu restart server. Akun yang sudah ada tidak terpengaruh.
 
@@ -168,6 +169,16 @@ Catatan: uji asap dan cek yang memakai server **membuat akun uji** (`smk_…`) d
   2. Di `.env` isi `RESEND_API_KEY=re_…` dan `RESEND_FROM=HuddleSpace <kantor@domainmu.com>`.
   3. Restart server. Log tidak lagi menampilkan "MODE DEV".
   4. Jangan pernah commit `.env`.
+- **SSO Google** (opsional, untuk email kantor Google Workspace): tombol **Masuk dengan Google** tampil di landing + layar masuk hanya bila `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, dan `GOOGLE_REDIRECT_URI` terisi di `.env` server. Login Google yang sah menggantikan password + OTP untuk sesi itu; jalur password + OTP tetap tersedia. Whitelist domain email dari panel admin tetap ditegakkan server untuk akun Google (di luar daftar = ditolak). Akun lama dengan email yang sama tersambung ke akun yang sama (tidak dobel). Akun Google yang belum terdaftar wajib memasukkan kode undangan kantor dulu sebelum akun dibuat; username diambil dari bagian lokal email (tabrakan diberi suffix angka), nama tampilan dari Google. Pengguna pertama tetap admin; akun Google baru tidak otomatis admin.
+  1. Di [Google Cloud Console](https://console.cloud.google.com/) buat/pilih project, lalu **APIs & Services -> OAuth consent screen**: pilih **Internal** bila email kantor satu Google Workspace (hanya akun Workspace kantor yang bisa lewat layar persetujuan), isi nama aplikasi `HuddleSpace` dan email dukungan, simpan. Scope bawaan `openid`, `email`, `profile` cukup; tidak perlu scope sensitif.
+  2. **APIs & Services -> Credentials -> Create credentials -> OAuth client ID**: jenis aplikasi **Web application**, nama bebas (mis. `HuddleSpace kantor`). Authorized JavaScript origins boleh dikosongkan. **Authorized redirect URIs** isi persis satu baris: `https://huddlespace.drife.delivery/api/auth/google/callback` (harus sama persis dengan `GOOGLE_REDIRECT_URI`, tanpa garis miring di akhir). Untuk pengembangan lokal tambahkan juga `http://localhost:8788/api/auth/google/callback` sebagai baris kedua.
+  3. Salin Client ID + Client secret ke `.env` server (jangan commit, jangan kirim lewat chat):
+     ```
+     GOOGLE_CLIENT_ID=<client-id-dari-google>
+     GOOGLE_CLIENT_SECRET=<client-secret-dari-google>
+     GOOGLE_REDIRECT_URI=https://huddlespace.drife.delivery/api/auth/google/callback
+     ```
+  4. Restart/redeploy server. Buka halaman masuk: tombol **Masuk dengan Google** harus tampil. Coba dengan email kantor, lalu dengan email di luar whitelist domain (harus ditolak bila whitelist terisi).
 - **Mode dev** (tanpa API key): layar daftar menampilkan catatan mode dev, dan kode muncul di log server seperti `[MODE DEV] Email ke a@b.c — Kode verifikasi akun HuddleSpace: kode OTP 123456`. Di Docker, lihat dengan `docker compose logs -f`.
 
 ## HTTPS lokal (wajib untuk mic, kamera, share dari laptop teman)

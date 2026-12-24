@@ -14,12 +14,12 @@ const FEATURES = [
 const STEPS = [
   ['1', 'Punya kode undangan', 'Admin ruang membagikan kode undangan. Tanpa kode itu, pendaftaran tertutup.'],
   ['2', 'Daftar + verifikasi email', 'Isi username, email, dan password, lalu masukkan kode OTP 6 digit yang dikirim ke emailmu.'],
-  ['3', 'Masuk selalu pakai OTP', 'Setiap masuk: username + password, lalu kode OTP ke email. Tanpa kode, tidak bisa masuk.'],
+  ['3', 'Masuk pakai OTP atau Google', 'Setiap masuk: username + password lalu kode OTP ke email, atau tombol Masuk dengan Google bila admin mengaktifkannya.'],
 ];
 
 const FAQ = [
   ['Siapa saja yang bisa masuk?', 'Hanya yang punya kode undangan dan email yang terverifikasi. Bila admin memasang daftar domain email kantor, hanya email berdomain itu yang boleh daftar dan masuk.'],
-  ['Kenapa harus OTP setiap masuk?', 'Supaya akun tetap aman walau password bocor. Kode 6 digit dikirim ke emailmu, berlaku 10 menit, dan hanya bisa dipakai sekali.'],
+  ['Kenapa harus OTP setiap masuk?', 'Supaya akun tetap aman walau password bocor. Kode 6 digit dikirim ke emailmu, berlaku 10 menit, dan hanya bisa dipakai sekali. Bila admin mengaktifkan Masuk dengan Google, verifikasi Google menggantikan password + OTP untuk sesi itu.'],
   ['Apakah obrolanku terdengar semua orang?', 'Tidak. Suara, video, share layar, dan chat hanya beredar di space tempatmu berada: mejamu, ruanganmu, atau orang-orang terdekat di area terbuka.'],
   ['Berapa orang yang bisa masuk sekaligus?', 'Ruang video nyaman untuk sekitar 8–12 kamera dalam satu ruangan; total penghuni kantor bisa puluhan orang yang tersebar di banyak space.'],
   ['Rekaman tersimpan di mana?', 'Di laptop presenter sebagai file WebM. Server tidak menyimpan video rekamanmu.'],
@@ -72,8 +72,13 @@ export function showLanding(root, cfg, onAuth) {
           : '',
         h('div', { class: 'lp-cta' },
           h('button', { class: 'lp-btn primary big', onclick: () => onAuth('login') }, 'Masuk ke kantor'),
+          cfg.google_sso
+            ? h('button', { class: 'lp-btn ghost big', onclick: () => { location.href = '/api/auth/google/start'; } }, 'Masuk dengan Google')
+            : '',
           h('button', { class: 'lp-btn ghost big', onclick: () => onAuth('register') }, 'Daftar dengan kode undangan')),
-        h('p', { class: 'lp-cta-note' }, 'Masuk selalu diverifikasi kode OTP ke email. Aman, tanpa ribet.')),
+        h('p', { class: 'lp-cta-note' }, cfg.google_sso
+          ? 'Masuk diverifikasi kode OTP ke email, atau langsung dengan akun Google kantor.'
+          : 'Masuk selalu diverifikasi kode OTP ke email. Aman, tanpa ribet.')),
       officePreview(spaceName)));
 
   const features = h('section', { class: 'lp-section' },

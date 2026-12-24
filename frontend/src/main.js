@@ -19,6 +19,17 @@ async function boot() {
   } catch {
     let cfg = { registration_open: true, email_dev_mode: false };
     try { cfg = await api('GET', '/api/config'); } catch { /* abaikan */ }
+    // Balik dari SSO Google: galat ditampilkan di form Masuk, akun Google
+    // baru diarahkan ke form kode undangan. Parameter dibersihkan dari URL.
+    const params = new URLSearchParams(globalThis.location?.search || '');
+    const googleError = params.get('google_error');
+    const googleDaftar = params.get('google_daftar');
+    if (googleError || googleDaftar) {
+      globalThis.history?.replaceState(null, '', globalThis.location.pathname);
+      if (googleDaftar) showAuth(cfg, 'googleInvite');
+      else showAuth(cfg, 'login', googleError);
+      return;
+    }
     // Belum login: landing page dulu, form masuk/daftar setelah tombol ditekan.
     showLanding(root, cfg, (mode) => showAuth(cfg, mode));
   }
@@ -38,7 +49,7 @@ function enter(user) {
   }
 }
 
-function showAuth(cfg, initialMode = 'login') {
+function showAuth(cfg, initialMode = 'login', initialError = '') {
   // Nama ruang (bawaan HuddleSpace, bisa diubah admin) untuk judul tab & kartu masuk.
   setSpaceName(cfg.space_name);
   const regOpen = cfg.registration_open;
@@ -53,6 +64,13 @@ function showAuth(cfg, initialMode = 'login') {
   const fields = h('div');
   const extra = h('div', { class: 'auth-links' });
   const submit = h('button', { class: 'btn block', type: 'submit' }, 'Masuk');
+  // Tombol SSO Google: hanya tampil bila server mengonfigurasikannya.
+  const googleBox = h('div', {},
+    h('button', {
+      type: 'button', class: 'btn ghost block',
+      onclick: () => { location.href = '/api/auth/google/start'; },
+    }, 'Masuk dengan Google'),
+    h('p', { class: 'auth-step', style: { textAlign: 'center', margin: '12px 0 0' } }, 'atau pakai username + password + kode OTP'));
   const tabLogin = h('button', { type: 'button', class: 'active', onclick: () => setMode('login') }, 'Masuk');
   const tabReg = h('button', { type: 'button', onclick: () => setMode('register') }, 'Daftar');
   const tabs = h('div', { class: 'tabs' }, tabLogin, tabReg);
@@ -90,6 +108,7 @@ function showAuth(cfg, initialMode = 'login') {
     if (nextCtx) ctx = nextCtx;
     clearTimeout(resendTimer);
     tabs.style.display = m === 'login' || m === 'register' ? '' : 'none';
+    googleBox.style.display = cfg.google_sso && (m === 'login' || m === 'register') ? '' : 'none';
     tabLogin.classList.toggle('active', m === 'login');
     tabReg.classList.toggle('active', m === 'register');
     fields.innerHTML = '';
@@ -161,6 +180,18 @@ function showAuth(cfg, initialMode = 'login') {
       extra.append(
         resendButton(async () => { const r = await api('POST', '/api/register/resend', { username: ctx.username }); ctx.email = r.email; }),
         link('← Kembali', () => setMode('login', {})));
+    } else if (m === 'googleInvite') {
+      const who = h('p', { class: 'auth-step' }, 'Akun Google kamu sah, tetapi belum terdaftar di kantor ini.');
+      fields.append(
+        who,
+        h('p', { class: 'auth-step' }, 'Masukkan kode undangan kantor untuk menyelesaikan pendaftaran. Akun dibuat setelah kode benar.'),
+        input('invite_code', 'Kode undangan', 'text', { autocomplete: 'off', autofocus: true }),
+      );
+      api('GET', '/api/auth/google/pending').then((r) => {
+        who.textContent = `Akun Google ${r.email} sah, tetapi belum terdaftar di kantor ini.`;
+      }).catch((ex) => { err.textContent = ex.message; });
+      submit.textContent = 'Selesaikan pendaftaran';
+      extra.append(link('Kembali ke Masuk', () => setMode('login', {})));
     } else if (m === 'forgot') {
       fields.append(
         h('p', { class: 'auth-step' }, 'Masukkan email akunmu. Bila terdaftar, kami kirim kode untuk membuat password baru.'),
@@ -213,6 +244,9 @@ function showAuth(cfg, initialMode = 'login') {
       } else if (mode === 'verify') {
         const { user } = await api('POST', '/api/register/verify', { username: ctx.username, code: data.code });
         enter(user);
+      } else if (mode === 'googleInvite') {
+        const { user } = await api('POST', '/api/auth/google/register', { invite_code: data.invite_code });
+        enter(user);
       } else if (mode === 'forgot') {
         await api('POST', '/api/password/forgot', data);
         setMode('reset', { email: String(data.email).trim().toLowerCase(), resendAfter: 60 });
@@ -239,8 +273,10 @@ function showAuth(cfg, initialMode = 'login') {
     h('div', { class: 'brand' }, h('div', { class: 'brand-mark' }, '🏙️'), brandTitle(cfg.space_name)),
     h('p', { class: 'auth-sub' }, 'Kantor virtual kita — meja, ruang meeting, pantry, dan sudut game.'),
     tabs,
+    cfg.google_sso ? googleBox : '',
     form)));
-  setMode(initialMode === 'register' ? 'register' : 'login');
+  setMode(['register', 'googleInvite'].includes(initialMode) ? initialMode : 'login');
+  if (initialError) err.textContent = initialError;
 }
 
 boot();

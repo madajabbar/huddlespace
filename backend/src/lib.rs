@@ -8,6 +8,7 @@ pub mod avatar;
 pub mod brand;
 pub mod config;
 pub mod db;
+pub mod google;
 pub mod hub;
 pub mod mail;
 pub mod model;

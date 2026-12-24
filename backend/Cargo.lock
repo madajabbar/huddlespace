@@ -626,6 +626,7 @@ dependencies = [
  "image",
  "rand_core 0.6.4",
  "rcgen",
+ "ring",
  "rusqlite",
  "rust_xlsxwriter",
  "rustls",
