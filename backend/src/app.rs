@@ -2,7 +2,7 @@
 //! statis frontend (satu proses, satu port).
 
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     net::SocketAddr,
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -23,7 +23,7 @@ use axum::{
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
 use serde_json::json;
-use tokio::sync::mpsc;
+use tokio::sync::Notify;
 use tower_http::{
     services::{ServeDir, ServeFile},
     set_header::SetResponseHeaderLayer,
@@ -53,22 +53,159 @@ pub const MEDIASHARE_IMAGE_MAX_BYTES: usize = 5 * 1024 * 1024;
 /// Avatar 3D GLB/VRM: maks 50 MB sebelum optimasi server.
 pub const MODEL_AVATAR_MAX_BYTES: usize = 50 * 1024 * 1024;
 
+/// Kapasitas antrean keluar per koneksi. Pesan gerak basi boleh dibuang/
+/// digabung; pesan penting tidak pernah dibuang diam-diam (lihat Outbound).
+const OUTBOUND_CAPACITY: usize = 256;
+
+#[derive(Debug)]
+struct QueuedMsg {
+    text: Arc<str>,
+    /// `Some(id)` untuk pesan gerak pemain itu: boleh digabung/dibuang basi.
+    move_of: Option<PlayerId>,
+    kicked: bool,
+}
+
+#[derive(Debug, Default)]
+struct OutboundInner {
+    queue: VecDeque<QueuedMsg>,
+    /// Antrean penuh pesan penting: koneksi ditutup supaya klien tersambung
+    /// ulang dan sinkron dari Welcome, bukan kehilangan chat/sinyal diam-diam.
+    overflow: bool,
+    closed: bool,
+}
+
+/// Antrean keluar satu koneksi WebSocket, berbatas.
+///
+/// Kebijakan saat penuh: pesan gerak masuk menggantikan gerak tertua (atau
+/// gerak pemain yang sama digabung jadi posisi terbaru); pesan penting
+/// menggeser gerak tertua; bila antrean penuh pesan penting semua, koneksi
+/// ditandai overflow dan writer menutupnya untuk reconnect/resync.
+#[derive(Debug)]
+struct Outbound {
+    inner: Mutex<OutboundInner>,
+    notify: Notify,
+}
+
+impl Outbound {
+    fn new() -> Arc<Self> {
+        Arc::new(Outbound {
+            inner: Mutex::new(OutboundInner::default()),
+            notify: Notify::new(),
+        })
+    }
+
+    /// Masukkan pesan. Mengembalikan false bila koneksi harus ditutup
+    /// (overflow pesan penting / sudah tertutup).
+    fn enqueue(&self, text: Arc<str>, move_of: Option<PlayerId>, kicked: bool) -> bool {
+        let ok = {
+            let mut inner = self.inner.lock().unwrap();
+            if inner.closed || inner.overflow {
+                false
+            } else {
+                // Gabung gerak pemain yang sama: posisi lama tidak berguna lagi.
+                if let Some(mover) = move_of
+                    && let Some(pos) = inner.queue.iter().position(|q| q.move_of == Some(mover))
+                {
+                    inner.queue.remove(pos);
+                }
+                if inner.queue.len() >= OUTBOUND_CAPACITY {
+                    // Geser gerak tertua untuk memberi tempat.
+                    match inner.queue.iter().position(|q| q.move_of.is_some()) {
+                        Some(pos) => {
+                            inner.queue.remove(pos);
+                        }
+                        None => {
+                            if move_of.is_some() {
+                                // Penuh pesan penting: gerak ini yang dibuang.
+                                return true;
+                            }
+                            inner.overflow = true;
+                            self.notify.notify_waiters();
+                            return false;
+                        }
+                    }
+                }
+                inner.queue.push_back(QueuedMsg {
+                    text,
+                    move_of,
+                    kicked,
+                });
+                true
+            }
+        };
+        self.notify.notify_waiters();
+        ok
+    }
+
+    async fn recv(&self) -> Option<QueuedMsg> {
+        loop {
+            let notified = self.notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            {
+                let mut inner = self.inner.lock().unwrap();
+                if let Some(msg) = inner.queue.pop_front() {
+                    return Some(msg);
+                }
+                if inner.closed || inner.overflow {
+                    return None;
+                }
+            }
+            notified.await;
+        }
+    }
+
+    fn close(&self) {
+        self.inner.lock().unwrap().closed = true;
+        self.notify.notify_waiters();
+    }
+
+    #[cfg(test)]
+    fn queued_texts(&self) -> Vec<String> {
+        self.inner
+            .lock()
+            .unwrap()
+            .queue
+            .iter()
+            .map(|q| q.text.to_string())
+            .collect()
+    }
+}
+
 /// Hub + koneksi aktif di bawah satu kunci, supaya urutan pesan konsisten.
 pub struct Presence {
     pub hub: Hub,
-    /// id pemain -> (nomor koneksi, pengirim, id sesi kehadiran bila tercatat)
-    conns: HashMap<PlayerId, (u64, mpsc::UnboundedSender<String>, Option<i64>)>,
+    /// id pemain -> (nomor koneksi, antrean keluar, id sesi kehadiran bila tercatat)
+    conns: HashMap<PlayerId, (u64, Arc<Outbound>, Option<i64>)>,
     next_conn: u64,
 }
 
 impl Presence {
     fn dispatch(&self, out: Outbox) {
+        // Pesan siaran yang sama untuk banyak penerima diserialisasi sekali:
+        // outbox mengelompokkan penerima pesan identik secara berurutan.
+        let mut last: Option<(ServerMsg, Arc<str>)> = None;
         for (to, msg) in out {
-            if let Some((_, tx, _)) = self.conns.get(&to)
-                && let Ok(s) = serde_json::to_string(&msg)
-            {
-                let _ = tx.send(s);
-            }
+            let Some((_, tx, _)) = self.conns.get(&to) else {
+                continue;
+            };
+            let text: Arc<str> = match &last {
+                Some((prev, text)) if *prev == msg => text.clone(),
+                _ => {
+                    let Ok(s) = serde_json::to_string(&msg) else {
+                        continue;
+                    };
+                    let text: Arc<str> = Arc::from(s.as_str());
+                    last = Some((msg.clone(), text.clone()));
+                    text
+                }
+            };
+            let move_of = match &msg {
+                ServerMsg::Move { id, .. } => Some(*id),
+                _ => None,
+            };
+            let kicked = matches!(msg, ServerMsg::Kicked { .. });
+            tx.enqueue(text, move_of, kicked);
         }
     }
 }
@@ -2440,7 +2577,8 @@ async fn ws_handler(
 
 async fn run_socket(state: AppState, user: UserRow, socket: WebSocket) {
     let (mut sink, mut stream) = socket.split();
-    let (tx, mut rx) = mpsc::unbounded_channel::<String>();
+    let tx = Outbound::new();
+    let rx = tx.clone();
     let id = user.id;
 
     // Catat sesi kehadiran sebelum masuk hub; gagal catat tidak boleh
@@ -2460,16 +2598,21 @@ async fn run_socket(state: AppState, user: UserRow, socket: WebSocket) {
         // Akun yang sama dibuka lagi: tutup koneksi lama.
         if let Some((_, old, old_presence)) = p.conns.remove(&id) {
             replaced_presence = old_presence;
-            let _ = old.send(
-                serde_json::to_string(&ServerMsg::Kicked {
-                    reason: "Akunmu dibuka di tab/perangkat lain.".into(),
-                })
-                .unwrap_or_default(),
+            let _ = old.enqueue(
+                Arc::from(
+                    serde_json::to_string(&ServerMsg::Kicked {
+                        reason: "Akunmu dibuka di tab/perangkat lain.".into(),
+                    })
+                    .unwrap_or_default()
+                    .as_str(),
+                ),
+                None,
+                true,
             );
             let out = p.hub.leave(id);
             p.dispatch(out);
         }
-        p.conns.insert(id, (conn_id, tx, presence_id));
+        p.conns.insert(id, (conn_id, tx.clone(), presence_id));
         let info = JoinInfo {
             id,
             name: user.display_name.clone(),
@@ -2489,9 +2632,13 @@ async fn run_socket(state: AppState, user: UserRow, socket: WebSocket) {
     tracing::info!("{} terhubung", user.username);
 
     let writer = tokio::spawn(async move {
-        while let Some(s) = rx.recv().await {
-            let kicked = s.contains("\"t\":\"kicked\"");
-            if sink.send(Message::Text(s.into())).await.is_err() {
+        while let Some(msg) = rx.recv().await {
+            let kicked = msg.kicked;
+            if sink
+                .send(Message::Text(msg.text.as_ref().into()))
+                .await
+                .is_err()
+            {
                 break;
             }
             if kicked {
@@ -2554,6 +2701,54 @@ async fn run_socket(state: AppState, user: UserRow, socket: WebSocket) {
     if let Some(pid) = presence_id {
         let _ = state.db.end_presence_session(pid, "disconnect");
     }
+    tx.close();
     writer.abort();
     tracing::info!("{} terputus", user.username);
+}
+
+#[cfg(test)]
+mod outbound_tests {
+    use super::*;
+
+    fn text(s: &str) -> Arc<str> {
+        Arc::from(s)
+    }
+
+    #[test]
+    fn move_messages_coalesce_per_mover() {
+        let q = Outbound::new();
+        assert!(q.enqueue(text("move-1a"), Some(1), false));
+        assert!(q.enqueue(text("chat"), None, false));
+        assert!(q.enqueue(text("move-1b"), Some(1), false));
+        assert!(q.enqueue(text("move-2a"), Some(2), false));
+        assert_eq!(q.queued_texts(), vec!["chat", "move-1b", "move-2a"]);
+    }
+
+    #[test]
+    fn full_queue_evicts_oldest_move_not_important() {
+        let q = Outbound::new();
+        for i in 0..OUTBOUND_CAPACITY {
+            assert!(q.enqueue(text(&format!("move-{i}")), Some(i as PlayerId), false));
+        }
+        // Pesan penting masuk: gerak tertua tergeser, kapasitas tetap.
+        assert!(q.enqueue(text("chat-penting"), None, false));
+        let texts = q.queued_texts();
+        assert_eq!(texts.len(), OUTBOUND_CAPACITY);
+        assert!(!texts.contains(&"move-0".to_string()));
+        assert_eq!(texts.last().unwrap(), "chat-penting");
+    }
+
+    #[test]
+    fn full_of_important_overflows_instead_of_dropping() {
+        let q = Outbound::new();
+        for i in 0..OUTBOUND_CAPACITY {
+            assert!(q.enqueue(text(&format!("penting-{i}")), None, false));
+        }
+        // Gerak baru dibuang (boleh), antrean tidak berubah.
+        assert!(q.enqueue(text("move-baru"), Some(9), false));
+        assert_eq!(q.queued_texts().len(), OUTBOUND_CAPACITY);
+        // Pesan penting berikutnya: overflow, bukan dibuang diam-diam.
+        assert!(!q.enqueue(text("chat-baru"), None, false));
+        assert!(!q.queued_texts().contains(&"chat-baru".to_string()));
+    }
 }

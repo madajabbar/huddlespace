@@ -218,7 +218,7 @@ impl Hub {
             None,
         ));
         out.extend(self.vehicles_msg());
-        out.extend(self.recompute());
+        out.extend(self.recompute_for(id));
         out
     }
 
@@ -255,7 +255,7 @@ impl Hub {
             None,
         );
         out.extend(self.vehicles_msg());
-        out.extend(self.recompute());
+        out.extend(self.recompute_for(id));
         out
     }
 
@@ -300,7 +300,7 @@ impl Hub {
             },
             None,
         ));
-        out.extend(self.recompute());
+        out.extend(self.recompute_for(id));
         out
     }
 
@@ -353,7 +353,7 @@ impl Hub {
             },
             None,
         );
-        out.extend(self.recompute());
+        out.extend(self.recompute_for(id));
         out
     }
 

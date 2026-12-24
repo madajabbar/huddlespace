@@ -1679,6 +1679,7 @@ export class Game {
 
   toggleRecord() {
     if (this.recorder) { this.stopRecording(true); return; }
+    if (!this.media?.screen) { this.hud.toast('Hanya presenter yang sedang berbagi layar yang bisa merekam.', { type: 'error' }); return; }
     if (!canRecord()) { this.hud.toast('Browser ini tidak mendukung perekaman (MediaRecorder).', { type: 'error' }); return; }
     const rec = new SpaceRecorder({
       scene: () => this.mediaUi.recordingScene(this.space.name),

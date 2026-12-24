@@ -153,7 +153,7 @@ impl Hub {
             },
             Some(id),
         ));
-        out.extend(self.recompute());
+        out.extend(self.recompute_for(id));
         out
     }
 

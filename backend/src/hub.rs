@@ -47,6 +47,12 @@ const MAX_DT: f64 = 0.5;
 const SPEED_TOLERANCE: f64 = 1.5;
 const DIST_SLACK: f64 = 0.75;
 pub const GRID_SETTING: &str = "desk_grid";
+/// Radius (m) penerima gerak laju penuh: peer space sama selalu penuh,
+/// selebihnya yang masih mungkin terlihat kamera (jarak kamera maks 34 m,
+/// FOV 42 derajat) menerima tiap pesan gerak. Yang lebih jauh menerima
+/// pembaruan berkala + posisi berhenti, cukup untuk minimap.
+const MOVE_FULL_RATE_RADIUS: f64 = 24.0;
+const MOVE_DISTANT_INTERVAL: Duration = Duration::from_secs(1);
 
 #[derive(Debug, Clone)]
 pub struct JoinInfo {
@@ -153,6 +159,11 @@ pub struct Hub {
     db: Db,
     players: BTreeMap<PlayerId, Player>,
     links: BTreeSet<Link>,
+    /// Adjacency dari `links`, dipelihara inkremental supaya `peers()` tidak
+    /// memindai seluruh link dan recompute gerak hanya menyentuh yang berubah.
+    peer_sets: BTreeMap<PlayerId, BTreeSet<PlayerId>>,
+    /// Terakhir kali gerak pemain jauh dikirim ke penerima jauh (per pasangan).
+    distant_move_sent: HashMap<(PlayerId, PlayerId), Instant>,
     claims: BTreeMap<String, Claim>,
     spawn_counter: u64,
     /// Ruangan terkunci: id ruangan → siapa yang mengunci.
@@ -215,6 +226,8 @@ impl Hub {
             db,
             players: BTreeMap::new(),
             links: BTreeSet::new(),
+            peer_sets: BTreeMap::new(),
+            distant_move_sent: HashMap::new(),
             claims,
             spawn_counter: 0,
             locks: BTreeMap::new(),
@@ -271,9 +284,7 @@ impl Hub {
     }
 
     pub fn peers(&self, id: PlayerId) -> BTreeSet<PlayerId> {
-        space::peers_of(&self.links, [id])
-            .remove(&id)
-            .unwrap_or_default()
+        self.peer_sets.get(&id).cloned().unwrap_or_default()
     }
 
     /// Claim yang terlihat di layout saat ini (meja yang ada).
@@ -391,6 +402,7 @@ impl Hub {
         };
         let view = player.view();
         self.players.insert(id, player);
+        self.peer_sets.entry(id).or_default();
         let mut out = self.broadcast(ServerMsg::Join { player: view }, Some(id));
         out.push((
             id,
@@ -406,7 +418,7 @@ impl Hub {
                 space_name: self.space_name.clone(),
             },
         ));
-        out.extend(self.recompute());
+        out.extend(self.recompute_for(id));
         out
     }
 
@@ -424,8 +436,24 @@ impl Hub {
         }
         out.extend(self.toa_on_leave(id));
         out.extend(self.games_on_leave(id));
-        out.extend(self.recompute());
+        let affected = self.remove_links_of(id);
+        self.distant_move_sent
+            .retain(|(mover, to), _| *mover != id && *to != id);
+        out.extend(self.space_updates(affected));
+        out.extend(self.recompute_side_effects());
         out
+    }
+
+    /// Hapus seluruh link pemain yang keluar; kembalikan mantan peer-nya.
+    fn remove_links_of(&mut self, id: PlayerId) -> BTreeSet<PlayerId> {
+        let old = self.peer_sets.remove(&id).unwrap_or_default();
+        for peer in &old {
+            self.links.remove(&space::link(id, *peer));
+            if let Some(set) = self.peer_sets.get_mut(peer) {
+                set.remove(&id);
+            }
+        }
+        old
     }
 
     /// Foto wajah diganti/dihapus lewat REST; kabari semua klien.
@@ -471,12 +499,26 @@ impl Hub {
         }
     }
 
-    /// Hitung ulang space & koneksi, lalu terapkan akibatnya: berbagi layar /
-    /// rekaman berhenti bila presenter pindah space, dan ruangan terkunci yang
-    /// kosong dibuka otomatis.
+    /// Hitung ulang space & koneksi semua orang (join massal / layout berubah),
+    /// lalu terapkan akibatnya.
     fn recompute(&mut self) -> Outbox {
         let mut out = self.recompute_links();
-        out.extend(self.stop_media_on_space_change());
+        out.extend(self.recompute_side_effects());
+        out
+    }
+
+    /// Versi inkremental untuk satu pemain yang bergerak/berubah space:
+    /// hanya link pemain itu yang dihitung ulang (O(N), bukan O(N^2)).
+    fn recompute_for(&mut self, id: PlayerId) -> Outbox {
+        let mut out = self.recompute_links_for(id);
+        out.extend(self.recompute_side_effects());
+        out
+    }
+
+    /// Akibat pindah space: berbagi layar/rekaman berhenti, ruangan terkunci
+    /// kosong dibuka, boxing/game/mediashare menyesuaikan.
+    fn recompute_side_effects(&mut self) -> Outbox {
+        let mut out = self.stop_media_on_space_change();
         out.extend(self.release_empty_locks());
         out.extend(self.boxing_on_space_change());
         out.extend(self.games_on_space_change());
@@ -484,7 +526,7 @@ impl Hub {
         out
     }
 
-    /// Dipanggil berkala (±50 ms): pendaratan loncat, pulih dari KO, toa
+    /// Dipanggil berkala (\u{2248}50 ms): pendaratan loncat, pulih dari KO, toa
     /// kedaluwarsa, dan pengatur waktu game.
     pub fn tick(&mut self, now: Instant) -> Outbox {
         let mut out = self.jump_tick(now);
@@ -510,7 +552,73 @@ impl Hub {
             })
             .collect();
         self.links = space::compute_links(&self.world, &placements, &self.links);
-        let peers = space::peers_of(&self.links, self.players.keys().copied());
+        self.peer_sets = space::peers_of(&self.links, self.players.keys().copied());
+        let everyone: BTreeSet<PlayerId> = self.players.keys().copied().collect();
+        self.space_updates(everyone)
+    }
+
+    /// Hitung ulang space + link satu pemain saja. Pemain lain hanya
+    /// diperiksa sebagai calon pasangan pemain itu; link antar mereka tidak
+    /// disentuh. `Space` hanya dikirim ke pemain itu dan peer lama/baru.
+    fn recompute_links_for(&mut self, id: PlayerId) -> Outbox {
+        let Some(me) = self.players.get(&id) else {
+            return vec![];
+        };
+        let (x, z) = (me.x, me.z);
+        let new_space = space::space_at(&self.world, x, z);
+        if let Some(p) = self.players.get_mut(&id) {
+            p.space = new_space.clone();
+        }
+        let changed = Placement {
+            id,
+            x,
+            z,
+            space: new_space,
+        };
+        let others: Vec<Placement> = self
+            .players
+            .values()
+            .filter(|p| p.info.id != id)
+            .map(|p| Placement {
+                id: p.info.id,
+                x: p.x,
+                z: p.z,
+                space: p.space.clone(),
+            })
+            .collect();
+        let old_peers = self.peers(id);
+        // O(N): hanya pasangan pemain ini yang diperiksa; set link diubah
+        // seperlunya (hapus yang putus, tambah yang baru), tidak dibangun ulang.
+        let new_peers: BTreeSet<PlayerId> = others
+            .iter()
+            .filter(|other| {
+                space::linked(&self.world, &changed, other, old_peers.contains(&other.id))
+            })
+            .map(|other| other.id)
+            .collect();
+        for peer in old_peers.difference(&new_peers) {
+            self.links.remove(&space::link(id, *peer));
+        }
+        for peer in new_peers.difference(&old_peers) {
+            self.links.insert(space::link(id, *peer));
+        }
+        for peer in old_peers.difference(&new_peers) {
+            if let Some(set) = self.peer_sets.get_mut(peer) {
+                set.remove(&id);
+            }
+        }
+        for peer in new_peers.difference(&old_peers) {
+            self.peer_sets.entry(*peer).or_default().insert(id);
+        }
+        self.peer_sets.insert(id, new_peers.clone());
+        let mut affected: BTreeSet<PlayerId> = old_peers.union(&new_peers).copied().collect();
+        affected.insert(id);
+        self.space_updates(affected)
+    }
+
+    /// Kirim `Space` (+ mediashare space itu) hanya ke pemain dalam `ids`
+    /// yang space/peer-nya berubah dari yang terakhir dikirim.
+    fn space_updates(&mut self, ids: BTreeSet<PlayerId>) -> Outbox {
         // View mediashare per zona (dihitung sebelum iterasi mut).
         let share_views: BTreeMap<String, ShareView> = self
             .mediashares
@@ -518,11 +626,14 @@ impl Hub {
             .map(|(zone, s)| (zone.clone(), s.view(zone, Instant::now())))
             .collect();
         let mut out = Vec::new();
-        for (id, p) in self.players.iter_mut() {
-            let my_peers = peers.get(id).cloned().unwrap_or_default();
+        for id in ids {
+            let my_peers = self.peers(id);
+            let Some(p) = self.players.get_mut(&id) else {
+                continue;
+            };
             if p.sent_space.as_ref() != Some(&p.space) || p.sent_peers != my_peers {
                 out.push((
-                    *id,
+                    id,
                     ServerMsg::Space {
                         space: space::space_info(&self.world, &p.space),
                         peers: my_peers.iter().copied().collect(),
@@ -535,7 +646,60 @@ impl Hub {
                     Space::Zone(z) => share_views.get(z).cloned(),
                     Space::Open => None,
                 };
-                out.push((*id, ServerMsg::Mediashare { share }));
+                out.push((id, ServerMsg::Mediashare { share }));
+            }
+        }
+        out
+    }
+
+    /// Siaran gerak terbatas relevansi: peer space sama dan yang dalam
+    /// radius terlihat menerima tiap pesan (12 Hz); yang lebih jauh menerima
+    /// pembaruan berkala 1 detik dan selalu posisi berhenti, sehingga
+    /// minimap tetap hidup tanpa banjir pesan ke seluruh kantor.
+    #[allow(clippy::too_many_arguments)]
+    fn move_outbox(
+        &mut self,
+        id: PlayerId,
+        x: f64,
+        z: f64,
+        ry: f64,
+        moving: bool,
+        running: bool,
+        now: Instant,
+    ) -> Outbox {
+        let peers = self.peers(id);
+        let my_space = self.players.get(&id).map(|p| p.space.clone());
+        let msg = ServerMsg::Move {
+            id,
+            x,
+            z,
+            ry,
+            moving,
+            running,
+        };
+        let mut out = Vec::new();
+        let recipients: Vec<(PlayerId, bool)> = self
+            .players
+            .values()
+            .filter(|p| p.info.id != id)
+            .map(|p| {
+                let near = peers.contains(&p.info.id)
+                    || my_space.as_ref() == Some(&p.space)
+                    || ((p.x - x).powi(2) + (p.z - z).powi(2)).sqrt() <= MOVE_FULL_RATE_RADIUS;
+                (p.info.id, near)
+            })
+            .collect();
+        for (to, near) in recipients {
+            let due = !moving
+                || self
+                    .distant_move_sent
+                    .get(&(id, to))
+                    .is_none_or(|t| now.saturating_duration_since(*t) >= MOVE_DISTANT_INTERVAL);
+            if near || due {
+                if !near {
+                    self.distant_move_sent.insert((id, to), now);
+                }
+                out.push((to, msg.clone()));
             }
         }
         out
@@ -790,18 +954,8 @@ impl Hub {
         if stop_dance {
             out.extend(self.broadcast(ServerMsg::Dance { id, on: false }, None));
         }
-        out.extend(self.broadcast(
-            ServerMsg::Move {
-                id,
-                x,
-                z,
-                ry,
-                moving,
-                running,
-            },
-            Some(id),
-        ));
-        out.extend(self.recompute());
+        out.extend(self.recompute_for(id));
+        out.extend(self.move_outbox(id, x, z, ry, moving, running, now));
         out
     }
 
@@ -1317,6 +1471,40 @@ mod tests {
             s.t,
         );
         assert!(matches!(out.as_slice(), [(1, ServerMsg::Correct { .. })]));
+    }
+
+    #[test]
+    fn distant_move_updates_are_throttled_but_stop_always_sent() {
+        let mut s = setup(2);
+        s.walk(1, TO_MEETING);
+        // P2 masih di spawn, jauh dari P1: gerak pertama terkirim (berkala),
+        // gerak berikutnya dalam 1 detik ditahan, posisi berhenti terkirim.
+        let (x, z) = s.h.position(1).unwrap();
+        let mv = |x: f64, moving: bool| ClientMsg::Move {
+            x,
+            z,
+            ry: 0.0,
+            moving,
+            running: false,
+        };
+        let t = s.t + Duration::from_secs(2);
+        let out = s.h.handle(1, mv(x + 0.2, true), t);
+        assert!(
+            out.iter()
+                .any(|(to, m)| *to == 2 && matches!(m, ServerMsg::Move { id: 1, .. }))
+        );
+        let out =
+            s.h.handle(1, mv(x + 0.4, true), t + Duration::from_millis(100));
+        assert!(
+            !out.iter()
+                .any(|(to, m)| *to == 2 && matches!(m, ServerMsg::Move { id: 1, .. }))
+        );
+        let out =
+            s.h.handle(1, mv(x + 0.4, false), t + Duration::from_millis(200));
+        assert!(
+            out.iter()
+                .any(|(to, m)| *to == 2 && matches!(m, ServerMsg::Move { id: 1, .. }))
+        );
     }
 
     #[test]

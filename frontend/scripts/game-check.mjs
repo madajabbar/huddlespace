@@ -210,8 +210,14 @@ ok(displayCalls === 0 && toastText().includes('satu presenter per space'), 'klie
 B.send({ t: 'record', on: true });
 ok(await waitFor(() => game.mediaUi.rec.textContent.includes('REC')), 'bot merekam → badge REC tampil di klien');
 ok(await waitFor(() => game.players.get(B.id).av.flags.rec === true && game.app.textContent.includes('🔴')), 'REC terlihat di nameplate & daftar orang');
-game.toolbar.recBtn.click();
-ok(await waitFor(() => B.has('media', (m) => m.id === GID && m.recording)), 'klik Record → bot melihat klien merekam');
+  game.toolbar.recBtn.click();
+  ok(game.recorder === null && toastText().includes('Hanya presenter'), 'klik Record bukan presenter ditolak');
+  B.send({ t: 'record', on: false });
+  B.send({ t: 'share', on: false });
+  await sleep(300);
+  await game.toggleShare();
+  game.toolbar.recBtn.click();
+  ok(await waitFor(() => B.has('media', (m) => m.id === GID && m.recording)), 'presenter klik Record, bot melihat klien merekam');
 await sleep(1300);
 ok(/REC 00:0[1-2]/.test(game.mediaUi.rec.textContent) && /00:0[1-2]/.test(game.toolbar.recBtn.textContent), 'badge "REC mm:ss" + durasi di tombol Record');
 res = await walkG(7, 12.2);

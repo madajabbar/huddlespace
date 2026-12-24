@@ -119,6 +119,32 @@ pub fn compute_links(
     out
 }
 
+/// Perbarui hanya link yang melibatkan `changed`; link pasangan lain tidak
+/// disentuh. Hasilnya sama dengan `compute_links` penuh bila hanya pemain itu
+/// yang berpindah/berubah space, tetapi biayanya O(N), bukan O(N^2).
+pub fn update_links_for(
+    world: &World,
+    changed: &Placement,
+    others: &[Placement],
+    prev: &BTreeSet<Link>,
+) -> BTreeSet<Link> {
+    let mut out: BTreeSet<Link> = prev
+        .iter()
+        .copied()
+        .filter(|(a, b)| *a != changed.id && *b != changed.id)
+        .collect();
+    for other in others {
+        if other.id == changed.id {
+            continue;
+        }
+        let l = link(changed.id, other.id);
+        if linked(world, changed, other, prev.contains(&l)) {
+            out.insert(l);
+        }
+    }
+    out
+}
+
 /// Daftar teman terhubung per pemain.
 pub fn peers_of(
     links: &BTreeSet<Link>,
@@ -319,6 +345,29 @@ mod tests {
         let guest_inside = p(&world, 2, 15.0, 17.2);
         let l2 = compute_links(&world, &[owner, guest_inside], &l1);
         assert_eq!(l2, BTreeSet::from([(1, 2)]));
+    }
+
+    #[test]
+    fn incremental_update_matches_full_compute() {
+        let world = w();
+        // Tiga orang berdekatan di area terbuka + satu di meja.
+        let mut ps = vec![
+            p(&world, 1, 51.0, 20.0),
+            p(&world, 2, 54.0, 20.0),
+            p(&world, 3, 54.0, 17.0),
+            p(&world, 4, 15.0, 16.5),
+        ];
+        let prev = compute_links(&world, &ps, &BTreeSet::new());
+        // Pemain 1 menjauh: link 1-2 dan 1-3 putus, link 2-3 tetap.
+        ps[0] = p(&world, 1, 58.0, 40.0);
+        let inc = update_links_for(&world, &ps[0], &ps[1..], &prev);
+        assert_eq!(inc, compute_links(&world, &ps, &prev));
+        assert!(inc.contains(&(2, 3)));
+        // Pemain 1 masuk meja pemain 4: link baru hanya 1-4.
+        ps[0] = p(&world, 1, 15.5, 16.5);
+        let inc = update_links_for(&world, &ps[0], &ps[1..], &inc);
+        assert_eq!(inc, compute_links(&world, &ps, &prev));
+        assert!(inc.contains(&(1, 4)));
     }
 
     #[test]

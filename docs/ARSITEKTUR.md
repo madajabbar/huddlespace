@@ -191,9 +191,9 @@ report, G = sel grid navigasi klien.
 | Jalur | Kompleksitas | Keterangan |
 |---|---|---|
 | Penentuan space satu pemain | O(Z) | Pindai linear zona, zona tidak tumpang tindih |
-| `compute_links` | O(N²) | Semua pasangan diperiksa, termasuk yang beda zona |
-| `recompute` per pesan gerak | O(N² + N·Z + L) | Dipanggil setiap `handle_move`, bukan per tick |
-| Siaran gerak | O(N) pesan per gerak, serialisasi JSON per penerima | Gerak disiarkan ke semua, bukan hanya peer |
+| `compute_links` penuh | O(N²) | Hanya saat layout berubah; gerak memakai jalur inkremental di bawah |
+| `recompute_for` per pesan gerak | O(N + Z) | Hanya link pemain yang bergerak dihitung ulang (24 Des 2026); adjacency peer dipelihara inkremental |
+| Siaran gerak | O(N) cek relevansi per gerak; pesan penuh hanya ke peer/radius 24 m, jauh berkala 1 dtk + posisi berhenti; serialisasi sekali per pesan siaran identik | Antrean keluar per koneksi berbatas 256, gerak basi digabung/digeser, pesan penting tidak dibuang diam-diam (overflow = reconnect/resync) |
 | Validasi tabrakan gerak | O(steps · S), steps = jarak/0,05 m | Gerak normal 12 Hz kecil; lompatan jauh yang ditolak tetap membayar sampling |
 | Chat | O(P) | Penerima dari link yang sudah dihitung |
 | Sinyal RTC | O(P) untuk cek peer | Isi sinyal diteruskan apa adanya, maks pesan WS 64 KB |
@@ -216,6 +216,21 @@ memicu `compute_links` penuh:
 | 50 | 29.400 | ±750 ribu |
 | 100 | 118.800 | ±6 juta |
 | 200 | 477.600 | ±48 juta |
+
+Sesudah optimasi 24 Des 2026, pemeriksaan pasangan per pesan gerak turun
+menjadi N-1 (hanya pasangan pemain yang bergerak), jadi pada N=100 dan
+12 Hz sekitar 118 ribu cek/detik, bukan ±6 juta. Siaran gerak laju penuh
+hanya ke peer space sama dan radius terlihat 24 m; penerima lebih jauh
+menerima pembaruan 1 detik dan posisi berhenti. Simulasi bot
+`backend/examples/move_bench.rs` (100 bot berkerumun di spawn, semua saling
+relevan, 12 putaran = 1.200 gerak, 118.800 pesan Move): sebelum 5.742 ms,
+sesudah 863-995 ms di laptop pengembangan, padahal benchmark masih
+menserialisasi per penerima; dispatch sungguhan kini menserialisasi pesan
+siaran identik sekali saja. Antrean keluar per koneksi berbatas 256 pesan:
+gerak pemain yang sama digabung ke posisi terbaru, gerak tertua digeser
+untuk pesan penting, dan antrean yang penuh pesan penting menutup koneksi
+supaya klien tersambung ulang dan sinkron, bukan kehilangan chat/sinyal
+diam-diam.
 
 Pemeriksaan pasangan itu sendiri murah (beberapa operasi float dan
 perbandingan zona), dan Rust sanggup jutaan per detik. Yang lebih dulu
@@ -337,10 +352,11 @@ Yang perlu disadari:
 
 ### Berikutnya, bukan penghalang
 
-7. Optimasi jalur gerak: link inkremental O(N), siaran gerak terbatas
-   penonton, antrean per koneksi berbatas dengan buang pesan basi.
+7. ~~Optimasi jalur gerak~~ selesai 24 Des 2026: link inkremental O(N),
+   siaran gerak terbatas relevansi, antrean per koneksi berbatas.
 8. FSM eksplisit untuk media dan presence meniru pola game; bersihkan
-   `poke_last` berkala; selaraskan aturan record dengan komentar/UI.
+   `poke_last` berkala. Aturan record diselaraskan 24 Des 2026: hanya
+   presenter yang sedang berbagi layar yang bisa merekam.
 9. TURN/SFU milik sendiri atau berbayar dengan perjanjian, menggantikan
    kuota gratis.
 10. Migrasi DB hanya bila bukti menuntut: SQLite cukup untuk satu kantor;

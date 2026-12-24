@@ -73,7 +73,7 @@ export class Toolbar {
     this.micBtn = tool('🎙️', 'Mic', () => on.mic(), { key: 'M', cls: 'off', title: 'Mic (M) — hanya terdengar oleh orang di space yang sama' });
     this.camBtn = tool('📷', 'Kamera', () => on.cam(), { key: 'V', cls: 'off', title: 'Kamera (V) — hanya terlihat oleh orang di space yang sama' });
     this.shareBtn = tool('🖥️', 'Share', () => on.share(), { cls: 'off', title: 'Bagikan layar ke space ini (satu presenter per space)' });
-    this.recBtn = tool('⏺️', 'Record', () => on.record(), { cls: 'off', title: 'Rekam space ini (WebM, tersimpan di komputermu; semua di space melihat tanda REC)' });
+    this.recBtn = tool('⏺️', 'Record', () => on.record(), { cls: 'off', title: 'Rekam saat kamu berbagi layar (WebM, tersimpan di komputermu; semua di space melihat tanda REC)' });
     this.lockBtn = tool('🔓', 'Kunci', () => on.lock(), { key: 'L', cls: 'off', title: 'Kunci/buka ruangan tempatmu berada (L)' });
     this.waveBtn = tool('👋', 'Wave', () => on.wave(), { key: 'G' });
     this.emoteBtn = tool('😊', 'Emote', (b) => this.toggleMenu(this.emoteMenu, b), { key: 'Q' });

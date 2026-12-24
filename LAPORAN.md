@@ -1854,3 +1854,61 @@ ditampil-sembunyikan.
   indikator dengan mic/kamera/share/record asli, dan perilaku toolbar
   di viewport sempit sungguhan (container query baru). Perlu dicoba
   Mada setelah deploy seperti biasa.
+
+## 24 Des 2026 — optimasi jalur gerak + record hanya presenter
+
+Dua temuan audit arsitektur (`docs/ARSITEKTUR.md`) diperbaiki atas
+persetujuan Mada 13:31 WIB.
+
+### Optimasi jalur gerak
+
+- Link space dihitung inkremental: pesan gerak hanya menghitung ulang
+  pasangan pemain yang bergerak, O(N) per gerak, bukan `compute_links`
+  O(N²) penuh. Adjacency peer dipelihara bersamaan, jadi `peers()` tidak
+  lagi memindai seluruh link. Join/leave/duduk/naik kendaraan/loncat juga
+  inkremental; hitung penuh hanya saat layout meja berubah.
+- Siaran gerak terbatas relevansi: peer space sama dan penerima dalam
+  radius 24 m menerima tiap pesan (12 Hz); penerima lebih jauh menerima
+  pembaruan berkala 1 detik dan selalu posisi berhenti, jadi minimap tetap
+  hidup. Perilaku space, chat tercakup, dan media tidak berubah.
+- Dispatch menserialisasi pesan siaran identik sekali, bukan per penerima.
+- Antrean keluar per koneksi berbatas 256 pesan (sebelumnya tak terbatas):
+  gerak pemain yang sama digabung ke posisi terbaru, gerak tertua digeser
+  untuk pesan penting, dan antrean penuh pesan penting menutup koneksi
+  supaya klien tersambung ulang dan sinkron, bukan kehilangan chat/sinyal
+  diam-diam.
+
+Angka simulasi bot (`backend/examples/move_bench.rs`, bot berkerumun di
+spawn sehingga semua saling relevan; benchmark masih menserialisasi per
+penerima, jadi angka sesudah di produksi lebih baik dari ini):
+
+| Bot × putaran | Sebelum | Sesudah |
+|---|---:|---:|
+| 25 × 12 | 64,5 ms | 24,9 ms |
+| 50 × 12 | 579,8 ms | 150,7 ms |
+| 100 × 12 | 5.742 ms | 863-995 ms |
+
+Pesan keluar pada skenario berkerumun tetap sama (100 bot: 118.800 pesan
+Move); penghematan pesan muncul saat orang tersebar jauh.
+
+### Record hanya presenter
+
+Sesuai komentar protokol: hanya presenter yang sedang berbagi layar yang
+bisa menyalakan record. Non-presenter ditolak pesan Bahasa Indonesia,
+tanpa badge REC dan tanpa audit. Berhenti berbagi layar ikut menghentikan
+record (audit `record_stop`). Tombol Record di frontend memberi pesan yang
+sama sebelum mulai, jadi tidak ada rekaman lokal tanpa badge.
+
+### Verifikasi
+
+- Tes baru: link inkremental sama dengan hitung penuh, gerak jauh
+  ditahan berkala tetapi posisi berhenti terkirim, antrean berbatas
+  (gabung gerak, geser gerak tertua, overflow pesan penting), dan
+  non-presenter tidak bisa record.
+- Sesudah rebase ke main terbaru (Excel/avatar/toolbar): cargo test
+  152 unit + 18 integrasi lolos, clippy `--all-targets -D warnings`
+  bersih, `cargo fmt --check` bersih, `npm run build` lolos, dan smoke
+  server data sementara + `ui-check` + `game-check` lolos penuh,
+  termasuk klik Record bukan presenter ditolak dan presenter merekam.
+- Belum terverifikasi di browser sungguhan: minimap orang jauh bergerak
+  berkala 1 detik, dan reconnect otomatis setelah overflow antrean.

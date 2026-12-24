@@ -127,14 +127,31 @@ impl Hub {
             }
             p.screen = false;
             p.screen_stream = None;
-            if !p.recording {
-                p.media_space = None;
+            // Record hanya untuk presenter: berhenti berbagi = berhenti merekam.
+            if p.recording {
+                p.recording = false;
+                let label = space_label(&p.space);
+                let _ = self.db.audit(
+                    Some(id),
+                    "record_stop",
+                    &format!("{label} (berbagi layar berhenti)"),
+                );
             }
+            p.media_space = None;
         }
         self.media_msg(id)
     }
 
     pub(super) fn handle_record(&mut self, id: PlayerId, on: bool) -> Outbox {
+        // Sesuai protokol: hanya presenter yang sedang berbagi layar di
+        // space ini yang boleh menyalakan record (badge REC + audit).
+        // Berhenti selalu boleh bila sedang merekam, supaya tidak terjebak.
+        if on && !self.players[&id].screen {
+            return err(
+                id,
+                "Hanya presenter yang sedang berbagi layar yang bisa merekam.",
+            );
+        }
         let p = self.players.get_mut(&id).unwrap();
         if p.recording == on {
             return vec![];
@@ -407,6 +424,37 @@ mod tests {
             },
         );
         assert!(has_error(&out, 1));
+    }
+
+    #[test]
+    fn non_presenter_cannot_record() {
+        let mut t = setup(2);
+        // Tanpa berbagi layar: ditolak, tanpa badge REC dan tanpa audit.
+        let out = t.send(1, ClientMsg::Record { on: true });
+        assert!(has_error(&out, 1));
+        assert_eq!(media_of(&out, 1), None);
+        assert!(!t.h.players[&1].recording);
+        // Orang lain yang jadi presenter tidak memberi hak merekam.
+        t.send(2, share("s2"));
+        let out = t.send(1, ClientMsg::Record { on: true });
+        assert!(has_error(&out, 1));
+        assert!(!t.h.players[&1].recording);
+        let log = t.db.recent_audit(10).unwrap();
+        assert!(!log.iter().any(|a| a.action == "record_start"));
+        // Presenter sendiri boleh; berhenti berbagi ikut menghentikan record.
+        let out = t.send(2, ClientMsg::Record { on: true });
+        assert_eq!(media_of(&out, 2), Some((false, false, true, true)));
+        let out = t.send(
+            2,
+            ClientMsg::Share {
+                on: false,
+                stream: None,
+            },
+        );
+        assert_eq!(media_of(&out, 2), Some((false, false, false, false)));
+        let log = t.db.recent_audit(10).unwrap();
+        assert!(log.iter().any(|a| a.action == "record_start"));
+        assert!(log.iter().any(|a| a.action == "record_stop"));
     }
 
     #[test]
